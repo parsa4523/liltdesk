@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "turborepo": {
+      "commit": "92b03a390dc469976d5a55253e2ff55afc25d7b6",
+      "computedHash": "49bb6427015253ce5d93f15dfa6c9ade3f8528f0fbe54769b6da1e1458f058d4",
+      "skillPath": "skills/turborepo/SKILL.md",
+      "source": "vercel/turborepo",
+      "sourceType": "github"
+    },
+    "ultracite": {
+      "commit": "a1d410c847fdab32923f2cf3e16c524f979bffaa",
+      "computedHash": "3d6db81e34b5bb93ace2a8a39f0c58310e0be607f5fccab19ca27612c8f28e28",
+      "skillPath": "skills/ultracite/SKILL.md",
+      "source": "haydenbleasel/ultracite",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

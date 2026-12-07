@@ -1,0 +1,3 @@
+{
+  "extends": "@pdf-reader/config/tsconfig.base.json"
+}
