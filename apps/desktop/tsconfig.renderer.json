@@ -1,0 +1,9 @@
+{
+  "extends": "@pdf-reader/config/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "typeRoots": ["./node_modules/@types", "./types"],
+    "types": []
+  },
+  "include": ["src/renderer/**/*", "types/**/*"]
+}

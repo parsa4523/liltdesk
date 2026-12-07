@@ -1,0 +1,47 @@
+import { MakerDMG } from "@electron-forge/maker-dmg";
+import { MakerZIP } from "@electron-forge/maker-zip";
+import { FusesPlugin } from "@electron-forge/plugin-fuses";
+import { VitePlugin } from "@electron-forge/plugin-vite";
+import type { ForgeConfig } from "@electron-forge/shared-types";
+import { FuseV1Options, FuseVersion } from "@electron/fuses";
+
+const config: ForgeConfig = {
+  makers: [new MakerZIP({}, ["darwin"]), new MakerDMG({}, ["darwin"])],
+  packagerConfig: {
+    asar: true,
+  },
+  plugins: [
+    new VitePlugin({
+      build: [
+        {
+          config: "vite.main.config.mts",
+          entry: "src/main.ts",
+          target: "main",
+        },
+        {
+          config: "vite.preload.config.mts",
+          entry: "src/preload.ts",
+          target: "preload",
+        },
+      ],
+      renderer: [
+        {
+          config: "vite.renderer.config.mts",
+          name: "main_window",
+        },
+      ],
+    }),
+    new FusesPlugin({
+      version: FuseVersion.V1,
+      [FuseV1Options.RunAsNode]: false,
+      [FuseV1Options.EnableCookieEncryption]: true,
+      [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+      [FuseV1Options.EnableNodeCliInspectArguments]: false,
+      [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+      [FuseV1Options.OnlyLoadAppFromAsar]: true,
+    }),
+  ],
+  rebuildConfig: {},
+};
+
+export default config;

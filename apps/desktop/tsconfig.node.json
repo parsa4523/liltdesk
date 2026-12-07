@@ -1,0 +1,8 @@
+{
+  "extends": "@pdf-reader/config/tsconfig.base.json",
+  "compilerOptions": {
+    "typeRoots": ["./node_modules/@types", "./types"],
+    "types": ["node"]
+  },
+  "include": ["src/*.ts", "types/**/*", "*.mts"]
+}
