@@ -1,9 +1,16 @@
 {
   "extends": "@pdf-reader/config/tsconfig.base.json",
   "compilerOptions": {
+    "jsx": "react-jsx",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "typeRoots": ["./node_modules/@types", "./types"],
     "types": []
   },
-  "include": ["src/renderer/**/*", "types/**/*"]
+  "include": [
+    "src/renderer/**/*",
+    "src/shared/**/*",
+    "src/core/ingestion/text-normalizer.ts",
+    "types/**/*"
+  ],
+  "exclude": ["src/**/__tests__/**"]
 }

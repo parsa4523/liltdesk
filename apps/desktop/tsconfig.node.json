@@ -4,5 +4,14 @@
     "typeRoots": ["./node_modules/@types", "./types"],
     "types": ["node"]
   },
-  "include": ["src/*.ts", "types/**/*", "*.mts"]
+  "include": [
+    "src/main.ts",
+    "src/preload.ts",
+    "src/main/**/*",
+    "src/core/**/*",
+    "src/shared/**/*",
+    "types/**/*",
+    "*.mts"
+  ],
+  "exclude": ["src/**/__tests__/**"]
 }

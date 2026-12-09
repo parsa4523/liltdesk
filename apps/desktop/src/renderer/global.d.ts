@@ -1,15 +1,7 @@
-export interface AppInfo {
-  name: string;
-  version: string;
-  electron: string;
-  platform: string;
-  arch: string;
-}
+import type { DesktopApi } from "../shared/ipc";
 
 declare global {
   interface Window {
-    desktop: {
-      getAppInfo: () => Promise<AppInfo>;
-    };
+    desktop: DesktopApi;
   }
 }
