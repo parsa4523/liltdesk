@@ -46,6 +46,9 @@ export interface AppSettings {
     enabled: boolean;
     languages: string[];
   };
+  storage: {
+    modelsDir?: string;
+  };
 }
 
 export const DEFAULT_SKIP_RULES: SkipRules = {
@@ -84,6 +87,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     disableByDefaultOverPages: 300,
     enableRerank: true,
   },
+  storage: {},
   theme: "dark",
   tts: {
     askAndResumeEnabled: true,

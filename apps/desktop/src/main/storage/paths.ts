@@ -77,28 +77,71 @@ export class AppPaths {
   readonly configDir: string;
   readonly settingsFile: string;
   readonly secretsFile: string;
-  readonly modelsDir: string;
-  readonly ttsModelsDir: string;
-  readonly embeddingModelsDir: string;
-  readonly layoutModelsDir: string;
-  readonly ocrModelsDir: string;
+  readonly defaultModelsDir: string;
   readonly libraryDbFile: string;
   readonly docsDir: string;
+  private customModelsDir: string | null = null;
   private readonly defaultResourcesPath?: string;
 
-  constructor(userDataDir?: string, resourcesPath?: string) {
+  constructor(
+    userDataDir?: string,
+    resourcesPath?: string,
+    customModelsDir?: string
+  ) {
     this.userDataDir = path.resolve(userDataDir ?? resolveDefaultUserDataDir());
     this.defaultResourcesPath = resourcesPath;
     this.configDir = path.join(this.userDataDir, "config");
     this.settingsFile = path.join(this.configDir, "settings.json");
     this.secretsFile = path.join(this.configDir, "secrets.enc");
-    this.modelsDir = path.join(this.userDataDir, "models");
-    this.ttsModelsDir = path.join(this.modelsDir, "tts");
-    this.embeddingModelsDir = path.join(this.modelsDir, "embeddings");
-    this.layoutModelsDir = path.join(this.modelsDir, "layout");
-    this.ocrModelsDir = path.join(this.modelsDir, "ocr");
+    this.defaultModelsDir = path.join(this.userDataDir, "models");
+    if (customModelsDir && customModelsDir.trim().length > 0) {
+      this.customModelsDir = path.resolve(customModelsDir.trim());
+    }
     this.libraryDbFile = path.join(this.userDataDir, "library.sqlite");
     this.docsDir = path.join(this.userDataDir, "docs");
+  }
+
+  get modelsDir(): string {
+    return this.customModelsDir ?? this.defaultModelsDir;
+  }
+
+  get ttsModelsDir(): string {
+    return path.join(this.modelsDir, "tts");
+  }
+
+  get embeddingModelsDir(): string {
+    return path.join(this.modelsDir, "embeddings");
+  }
+
+  get layoutModelsDir(): string {
+    return path.join(this.modelsDir, "layout");
+  }
+
+  get ocrModelsDir(): string {
+    return path.join(this.modelsDir, "ocr");
+  }
+
+  isCustomModelsDir(): boolean {
+    return (
+      this.customModelsDir !== null &&
+      this.customModelsDir !== this.defaultModelsDir
+    );
+  }
+
+  setModelsDir(directory?: string | null): void {
+    const trimmed = directory?.trim() ?? "";
+    if (trimmed) {
+      const resolved = path.resolve(trimmed);
+      this.customModelsDir =
+        resolved === this.defaultModelsDir ? null : resolved;
+    } else {
+      this.customModelsDir = null;
+    }
+    ensureDir(this.modelsDir);
+    ensureDir(this.ttsModelsDir);
+    ensureDir(this.embeddingModelsDir);
+    ensureDir(this.layoutModelsDir);
+    ensureDir(this.ocrModelsDir);
   }
 
   ensureBaseDirs(): void {

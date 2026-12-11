@@ -7,7 +7,7 @@ import {
   FolderOpen,
   Highlighter,
   ListTree,
-  PanelRightClose,
+  PanelLeftClose,
   Sparkles,
   Trash2,
   User,
@@ -588,7 +588,7 @@ export const TocSidebar = ({
             onClick={() => setTocOpen(false)}
             tooltip="Hide Inspector"
           >
-            <PanelRightClose className="size-3.5" />
+            <PanelLeftClose className="size-3.5" />
           </TooltipIconButton>
         </div>
       </header>

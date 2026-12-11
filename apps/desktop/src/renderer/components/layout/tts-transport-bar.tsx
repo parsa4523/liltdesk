@@ -8,6 +8,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Search,
   SkipBack,
   SkipForward,
   Volume2,
@@ -107,9 +108,39 @@ const VoicePickerContent = ({
   onSelectVoice,
   onRefresh,
 }: VoicePickerContentProps) => {
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "active" | "inactive"
+  >("all");
+
+  const filteredVoices = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return voices.filter((voice) => {
+      const isSelected =
+        voice.providerId === activeProviderId && voice.id === activeVoiceId;
+      if (statusFilter === "active" && !isSelected) {
+        return false;
+      }
+      if (statusFilter === "inactive" && isSelected) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      const statusText = isSelected ? "active" : "inactive";
+      return (
+        voice.name.toLowerCase().includes(q) ||
+        voice.id.toLowerCase().includes(q) ||
+        voice.language.toLowerCase().includes(q) ||
+        PROVIDER_LABELS[voice.providerId].toLowerCase().includes(q) ||
+        statusText.includes(q)
+      );
+    });
+  }, [activeProviderId, activeVoiceId, query, statusFilter, voices]);
+
   const groupedVoices = useMemo(() => {
     const groups = new Map<TtsProviderId, VoiceProfile[]>();
-    for (const voice of voices) {
+    for (const voice of filteredVoices) {
       const existing = groups.get(voice.providerId);
       if (existing) {
         existing.push(voice);
@@ -118,15 +149,17 @@ const VoicePickerContent = ({
       }
     }
     return [...groups.entries()];
-  }, [voices]);
+  }, [filteredVoices]);
 
   return (
     <div className="w-80">
-      <div className="mb-2.5 flex items-center justify-between border-b border-white/[0.07] pb-2.5">
+      <div className="mb-2 flex items-center justify-between border-b border-white/[0.07] pb-2">
         <div>
-          <p className="text-foreground text-xs font-semibold">TTS Voice</p>
+          <p className="text-foreground text-xs font-semibold">
+            TTS Voice &amp; Model
+          </p>
           <p className="text-muted-foreground text-[11px]">
-            Switch local or cloud voice immediately
+            Search local or cloud voices
           </p>
         </div>
         <Button
@@ -143,9 +176,42 @@ const VoicePickerContent = ({
         </Button>
       </div>
 
+      {/* Search & active/inactive filter */}
+      <div className="mb-2 space-y-1.5">
+        <div className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-1">
+          <Search className="text-muted-foreground size-3.5 shrink-0" />
+          <input
+            aria-label="Search TTS voices"
+            className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-xs text-zinc-100 outline-none"
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search voice, language, provider…"
+            value={query}
+          />
+        </div>
+        <div className="flex items-center gap-1">
+          {(["all", "active", "inactive"] as const).map((tab) => (
+            <button
+              className={cn(
+                "cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium capitalize transition-colors",
+                statusFilter === tab
+                  ? "bg-white/[0.14] text-white"
+                  : "text-muted-foreground hover:bg-white/[0.06] hover:text-zinc-200"
+              )}
+              key={tab}
+              onClick={() => setStatusFilter(tab)}
+              type="button"
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {groupedVoices.length === 0 ? (
         <div className="text-muted-foreground py-6 text-center text-xs">
-          No voices available yet. Configure a provider in Settings or refresh.
+          {voices.length === 0
+            ? "No voices available yet. Configure a provider in Settings or refresh."
+            : `No voices match "${query}".`}
         </div>
       ) : (
         <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
@@ -174,6 +240,7 @@ const VoicePickerContent = ({
                             ? "text-foreground bg-white/[0.11]"
                             : "text-foreground/85 hover:bg-white/[0.06]"
                         )}
+                        data-model-status={isSelected ? "active" : "inactive"}
                         key={`${voice.providerId}:${voice.id}`}
                         onClick={() => onSelectVoice(voice)}
                         type="button"
@@ -187,9 +254,27 @@ const VoicePickerContent = ({
                             {voice.gender ? ` · ${voice.gender}` : ""}
                           </div>
                         </div>
-                        {isSelected ? (
-                          <Check className="text-foreground h-3.5 w-3.5 shrink-0" />
-                        ) : null}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-medium",
+                              isSelected
+                                ? "bg-positive/15 text-positive"
+                                : "bg-white/[0.06] text-zinc-400"
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                isSelected ? "bg-positive" : "bg-zinc-500"
+                              )}
+                            />
+                            {isSelected ? "Active" : "Inactive"}
+                          </span>
+                          {isSelected ? (
+                            <Check className="text-positive h-3.5 w-3.5 shrink-0" />
+                          ) : null}
+                        </div>
                       </button>
                     );
                   })}

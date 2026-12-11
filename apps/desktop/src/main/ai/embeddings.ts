@@ -1,4 +1,5 @@
-import { mkdir } from "node:fs/promises";
+import { access, mkdir } from "node:fs/promises";
+import path from "node:path";
 
 import { createGoogle } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -12,6 +13,15 @@ const LOCAL_ONNX_BATCH_SIZE = 32;
 const CLOUD_EMBED_BATCH_SIZE = 64;
 const TRAILING_SLASH_RE = /\/+$/u;
 const TRAILING_V1_RE = /\/v1\/?$/iu;
+
+const fileExists = async (filePath: string): Promise<boolean> => {
+  try {
+    await access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export interface EmbeddingClient {
   embedTexts: (
@@ -27,8 +37,10 @@ export interface EmbeddingClient {
 }
 
 export interface EmbeddingServiceOptions {
-  /** Cache directory for downloaded HuggingFace ONNX models (<userData>/models/embeddings). */
+  /** Cache directory for downloaded HuggingFace ONNX models (<modelsDir>/embeddings). */
   cacheDir?: string;
+  /** Optional dynamic getter for cache directory (overrides static cacheDir). */
+  getCacheDir?: () => string;
   /** Optional custom fetch implementation (useful for testing). */
   fetchImpl?: typeof fetch;
 }
@@ -145,6 +157,7 @@ const embedInBatchesWithAiSdk = async (
 
 export class EmbeddingService implements EmbeddingClient {
   private readonly cacheDir?: string;
+  private readonly getCacheDir?: () => string;
   private readonly fetchImpl: typeof fetch;
   private readonly onnxPipelines = new Map<
     string,
@@ -153,7 +166,16 @@ export class EmbeddingService implements EmbeddingClient {
 
   constructor(options: EmbeddingServiceOptions = {}) {
     this.cacheDir = options.cacheDir;
+    this.getCacheDir = options.getCacheDir;
     this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  resetCache(): void {
+    this.onnxPipelines.clear();
+  }
+
+  private resolveCacheDir(): string | undefined {
+    return this.getCacheDir?.() ?? this.cacheDir;
   }
 
   async embedTexts(
@@ -204,31 +226,57 @@ export class EmbeddingService implements EmbeddingClient {
   private async getLocalOnnxPipeline(
     modelId: string
   ): Promise<FeatureExtractionPipelineFn> {
-    const cached = this.onnxPipelines.get(modelId);
+    const activeCacheDir = this.resolveCacheDir();
+    const cacheKey = `${activeCacheDir ?? ""}|${modelId}`;
+    const cached = this.onnxPipelines.get(cacheKey);
     if (cached) {
       return await cached;
     }
 
     const loader = (async (): Promise<FeatureExtractionPipelineFn> => {
       const transformers = await import("@huggingface/transformers");
-      if (this.cacheDir) {
-        await mkdir(this.cacheDir, { recursive: true });
-        transformers.env.cacheDir = this.cacheDir;
+      if (activeCacheDir) {
+        await mkdir(activeCacheDir, { recursive: true });
+        transformers.env.cacheDir = activeCacheDir;
       }
       transformers.env.allowLocalModels = true;
 
+      let preferQuantized = true;
+      if (activeCacheDir) {
+        const quantizedPath = path.join(
+          activeCacheDir,
+          ...modelId.split("/"),
+          "onnx",
+          "model_quantized.onnx"
+        );
+        const fp32Path = path.join(
+          activeCacheDir,
+          ...modelId.split("/"),
+          "onnx",
+          "model.onnx"
+        );
+        const [hasQuantized, hasFp32] = await Promise.all([
+          fileExists(quantizedPath),
+          fileExists(fp32Path),
+        ]);
+        if (!hasQuantized && hasFp32) {
+          preferQuantized = false;
+        }
+      }
+
       const extractor = await transformers.pipeline(
         "feature-extraction",
-        modelId
+        modelId,
+        preferQuantized ? { dtype: "q8" } : undefined
       );
       return extractor as unknown as FeatureExtractionPipelineFn;
     })();
 
-    this.onnxPipelines.set(modelId, loader);
+    this.onnxPipelines.set(cacheKey, loader);
     try {
       return await loader;
     } catch (error) {
-      this.onnxPipelines.delete(modelId);
+      this.onnxPipelines.delete(cacheKey);
       throw error;
     }
   }

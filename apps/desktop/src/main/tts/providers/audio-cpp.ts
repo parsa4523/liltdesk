@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { access } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import type {
@@ -20,8 +22,10 @@ import {
 } from "./audio-utils";
 
 const DEFAULT_AUDIO_CPP_PORT = 8172;
-const SERVER_STARTUP_TIMEOUT_MS = 15_000;
+const SERVER_STARTUP_TIMEOUT_MS = 30_000;
 const HEALTH_POLL_INTERVAL_MS = 250;
+const KOKORO_MODEL_ID = "kokoro_tts";
+const ALIGNER_MODEL_ID = "mms_forced_aligner";
 
 /**
  * Kokoro 82M built-in voices across supported languages (English, Spanish, French,
@@ -191,6 +195,49 @@ interface RawAlignmentResponse {
   words?: RawAlignmentWord[];
 }
 
+const kokoroLanguageForVoice = (voiceId: string): string => {
+  const prefix = voiceId.slice(0, 2).toLowerCase();
+  switch (prefix) {
+    case "bf":
+    case "bm": {
+      return "en-gb";
+    }
+    case "ef":
+    case "em": {
+      return "es";
+    }
+    case "ff": {
+      return "fr";
+    }
+    case "hf":
+    case "hm": {
+      return "hi";
+    }
+    case "if":
+    case "im": {
+      return "it";
+    }
+    case "pf":
+    case "pm": {
+      return "pt-br";
+    }
+    case "zf":
+    case "zm": {
+      return "zh";
+    }
+    default: {
+      return "en-us";
+    }
+  }
+};
+
+const resolveAudioCppBackend = (): string => {
+  if (process.platform === "darwin" && process.arch === "arm64") {
+    return "metal";
+  }
+  return "cpu";
+};
+
 const pathExists = async (filePath: string): Promise<boolean> => {
   try {
     await access(filePath);
@@ -198,6 +245,67 @@ const pathExists = async (filePath: string): Promise<boolean> => {
   } catch {
     return false;
   }
+};
+
+const findFirstExistingPath = async (
+  candidates: readonly string[]
+): Promise<string | undefined> => {
+  const checks = await Promise.all(
+    candidates.map(async (candidate) => ({
+      candidate,
+      exists: await pathExists(candidate),
+    }))
+  );
+  return checks.find((item) => item.exists)?.candidate;
+};
+
+const discoverEspeakPaths = async (): Promise<{
+  dataPath?: string;
+  libraryPath?: string;
+}> => {
+  if (process.platform === "darwin") {
+    const [libraryPath, dataPath] = await Promise.all([
+      findFirstExistingPath([
+        "/opt/homebrew/lib/libespeak-ng.dylib",
+        "/opt/homebrew/lib/libespeak-ng.1.dylib",
+        "/usr/local/lib/libespeak-ng.dylib",
+        "/usr/local/lib/libespeak-ng.1.dylib",
+      ]),
+      findFirstExistingPath([
+        "/opt/homebrew/share/espeak-ng-data",
+        "/usr/local/share/espeak-ng-data",
+      ]),
+    ]);
+    return { dataPath, libraryPath };
+  }
+  if (process.platform === "linux") {
+    const [libraryPath, dataPath] = await Promise.all([
+      findFirstExistingPath([
+        "/usr/lib/x86_64-linux-gnu/libespeak-ng.so.1",
+        "/usr/lib/aarch64-linux-gnu/libespeak-ng.so.1",
+        "/usr/lib64/libespeak-ng.so.1",
+        "/usr/lib/libespeak-ng.so.1",
+      ]),
+      findFirstExistingPath([
+        "/usr/lib/x86_64-linux-gnu/espeak-ng-data",
+        "/usr/lib/aarch64-linux-gnu/espeak-ng-data",
+        "/usr/share/espeak-ng-data",
+      ]),
+    ]);
+    return { dataPath, libraryPath };
+  }
+  return {};
+};
+
+const formatSynthesisError = (status: number, errorText: string): string => {
+  if (errorText.toLowerCase().includes("espeak")) {
+    const installHint =
+      process.platform === "darwin"
+        ? "Install it with: brew install espeak-ng"
+        : "Install libespeak-ng and espeak-ng-data on your system";
+    return `Kokoro via audio.cpp requires eSpeak-ng for phonemization. ${installHint}.`;
+  }
+  return `audio.cpp synthesis failed (${status}): ${errorText}`;
 };
 
 const collectRawAlignmentWords = (
@@ -296,7 +404,9 @@ export class AudioCppProvider implements SyncedTTSProvider {
   private readonly getBinaryPath: () => string | undefined;
   private readonly fetchImpl: typeof fetch;
   private serverProcess: ChildProcess | null = null;
-  private startingPromise: Promise<boolean> | null = null;
+  private startingPromise: Promise<void> | null = null;
+  private lastStderrTail = "";
+  private activeConfigSignature = "";
 
   constructor(options: AudioCppProviderOptions) {
     this.modelManager = options.modelManager;
@@ -332,16 +442,18 @@ export class AudioCppProvider implements SyncedTTSProvider {
       return true;
     }
     const kokoroPath = await this.modelManager.getModelPath("kokoro-82m");
-    const binaryPath = this.getBinaryPath();
-    if (!(kokoroPath && binaryPath)) {
+    if (!kokoroPath) {
       return false;
     }
-    return pathExists(binaryPath);
+    const binaryPath = await this.modelManager.resolveAudioCppBinaryPath(
+      this.getBinaryPath()
+    );
+    return Boolean(binaryPath && (await pathExists(binaryPath)));
   }
 
-  private async runTrackedStartup(): Promise<boolean> {
+  private async runTrackedStartup(signal?: AbortSignal): Promise<void> {
     try {
-      return await this.startSidecarServer();
+      await this.startSidecarServer(signal);
     } finally {
       this.startingPromise = null;
     }
@@ -353,15 +465,10 @@ export class AudioCppProvider implements SyncedTTSProvider {
     }
 
     if (!this.startingPromise) {
-      this.startingPromise = this.runTrackedStartup();
+      this.startingPromise = this.runTrackedStartup(signal);
     }
 
-    const started = await this.startingPromise;
-    if (!started) {
-      throw new Error(
-        "audio.cpp server is not running. Install Kokoro 82M and configure the audiocpp_server binary in Settings."
-      );
-    }
+    await this.startingPromise;
   }
 
   private async pollUntilHealthy(deadline: number): Promise<boolean> {
@@ -379,34 +486,134 @@ export class AudioCppProvider implements SyncedTTSProvider {
     return this.pollUntilHealthy(deadline);
   }
 
-  private async startSidecarServer(): Promise<boolean> {
-    const binaryPath = this.getBinaryPath();
-    const kokoroPath = await this.modelManager.getModelPath("kokoro-82m");
+  private async writeServerConfig(params: {
+    alignerPath: string | null;
+    kokoroPath: string;
+    port: number;
+  }): Promise<string> {
+    const ttsDir = path.join(this.modelManager.getModelsRoot(), "tts");
+    await mkdir(ttsDir, { recursive: true });
+    const configPath = path.join(ttsDir, "audiocpp-server.config.json");
 
-    if (!(binaryPath && kokoroPath) || !(await pathExists(binaryPath))) {
-      return false;
+    const voicePresets: Record<string, { voice_id: string }> = {};
+    for (const voice of KOKORO_VOICES) {
+      voicePresets[voice.id] = { voice_id: voice.id };
+    }
+
+    const espeak = await discoverEspeakPaths();
+    const sessionOptions: Record<string, string> = {};
+    if (espeak.libraryPath) {
+      sessionOptions.espeak_library_path = espeak.libraryPath;
+    }
+    if (espeak.dataPath) {
+      sessionOptions.espeak_data_path = espeak.dataPath;
+    }
+
+    const models: Record<string, unknown>[] = [
+      {
+        default_request_options: {
+          speed: 1,
+        },
+        default_voice_preset: {
+          voice_id: "af_heart",
+        },
+        family: "kokoro_tts",
+        id: KOKORO_MODEL_ID,
+        mode: "offline",
+        path: params.kokoroPath,
+        ...(Object.keys(sessionOptions).length > 0
+          ? { session_options: sessionOptions }
+          : {}),
+        task: "tts",
+        voice_presets: voicePresets,
+      },
+    ];
+
+    if (params.alignerPath) {
+      models.push({
+        family: "mms_forced_aligner",
+        id: ALIGNER_MODEL_ID,
+        mode: "offline",
+        path: params.alignerPath,
+        task: "align",
+      });
+    }
+
+    const threads = Math.max(2, Math.min(8, os.cpus().length));
+    const config = {
+      backend: resolveAudioCppBackend(),
+      device: 0,
+      host: "127.0.0.1",
+      lazy_load: true,
+      max_loaded_models: params.alignerPath ? 2 : 1,
+      models,
+      port: params.port,
+      threads,
+      ui: false,
+      ui_management: false,
+    };
+
+    await writeFile(configPath, JSON.stringify(config, null, 2), "utf-8");
+    return configPath;
+  }
+
+  private async startSidecarServer(signal?: AbortSignal): Promise<void> {
+    const kokoroPath = await this.modelManager.getModelPath("kokoro-82m");
+    if (!kokoroPath) {
+      throw new Error(
+        "Kokoro 82M GGUF is not installed (or needs re-download). Open Settings → Model Manager and download Kokoro 82M."
+      );
+    }
+
+    let binaryPath = await this.modelManager.resolveAudioCppBinaryPath(
+      this.getBinaryPath()
+    );
+    if (!binaryPath) {
+      binaryPath = await this.modelManager.ensureAudioCppRuntime(
+        undefined,
+        signal,
+        "kokoro-82m"
+      );
+    }
+
+    if (!(await pathExists(binaryPath))) {
+      throw new Error(
+        `audio.cpp server binary not found at "${binaryPath}". Re-download Kokoro 82M in Settings → Model Manager or set a valid audiocpp_server path.`
+      );
     }
 
     const port = this.getPort() || DEFAULT_AUDIO_CPP_PORT;
-    const args = [
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--model",
-      kokoroPath,
-    ];
-
     const alignerPath =
       await this.modelManager.getModelPath("mms-300m-aligner");
-    if (alignerPath) {
-      args.push("--aligner-model", alignerPath);
+    const signature = `${binaryPath}|${port}|${kokoroPath}|${alignerPath ?? ""}`;
+
+    if (this.serverProcess && this.activeConfigSignature !== signature) {
+      await this.shutdown();
     }
 
-    const child = spawn(binaryPath, args, {
+    const configPath = await this.writeServerConfig({
+      alignerPath,
+      kokoroPath,
+      port,
+    });
+
+    this.lastStderrTail = "";
+    this.activeConfigSignature = signature;
+
+    const child = spawn(binaryPath, ["--config", configPath], {
+      cwd: path.dirname(binaryPath),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
+
+    const appendLog = (chunk: Buffer): void => {
+      const text = chunk.toString("utf-8").trim();
+      if (text) {
+        this.lastStderrTail = `${this.lastStderrTail}\n${text}`.slice(-800);
+      }
+    };
+    child.stderr?.on("data", appendLog);
+    child.stdout?.on("data", appendLog);
 
     this.serverProcess = child;
     child.once("exit", () => {
@@ -415,7 +622,18 @@ export class AudioCppProvider implements SyncedTTSProvider {
       }
     });
 
-    return this.pollUntilHealthy(Date.now() + SERVER_STARTUP_TIMEOUT_MS);
+    const healthy = await this.pollUntilHealthy(
+      Date.now() + SERVER_STARTUP_TIMEOUT_MS
+    );
+    if (!healthy) {
+      await this.shutdown();
+      const detail = this.lastStderrTail.trim();
+      throw new Error(
+        detail
+          ? `audio.cpp server failed to start: ${detail}`
+          : "audio.cpp server failed to start within 30s. Verify Kokoro 82M is installed in Settings → Model Manager."
+      );
+    }
   }
 
   listVoices(): Promise<VoiceProfile[]> {
@@ -431,13 +649,19 @@ export class AudioCppProvider implements SyncedTTSProvider {
     await this.ensureServerRunning(input.signal);
 
     const baseUrl = this.getBaseUrl();
+    const voiceId = input.voiceId || "af_heart";
+    const language = kokoroLanguageForVoice(voiceId);
+
     const speechResponse = await this.fetchImpl(`${baseUrl}/v1/audio/speech`, {
       body: JSON.stringify({
         input: input.text,
-        model: "kokoro_tts",
+        model: KOKORO_MODEL_ID,
+        options: {
+          language,
+        },
         response_format: "wav",
         speed: input.speed,
-        voice: input.voiceId || "af_heart",
+        voice: voiceId,
       }),
       headers: {
         "Content-Type": "application/json",
@@ -449,7 +673,10 @@ export class AudioCppProvider implements SyncedTTSProvider {
     if (!speechResponse.ok) {
       const errorText = await speechResponse.text().catch(() => "");
       throw new Error(
-        `audio.cpp synthesis failed (${speechResponse.status}): ${errorText || speechResponse.statusText}`
+        formatSynthesisError(
+          speechResponse.status,
+          errorText || speechResponse.statusText
+        )
       );
     }
 
@@ -513,7 +740,7 @@ export class AudioCppProvider implements SyncedTTSProvider {
         type: params.mimeType,
       });
       formData.append("file", wavBlob, "sentence.wav");
-      formData.append("model", "mms_forced_aligner");
+      formData.append("model", ALIGNER_MODEL_ID);
       formData.append("text", params.speakableText);
 
       const alignResponse = await this.fetchImpl(
@@ -548,6 +775,7 @@ export class AudioCppProvider implements SyncedTTSProvider {
   async shutdown(): Promise<void> {
     const child = this.serverProcess;
     this.serverProcess = null;
+    this.activeConfigSignature = "";
     if (!child || child.killed) {
       return;
     }

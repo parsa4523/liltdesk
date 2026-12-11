@@ -40,12 +40,77 @@ interface AnnotationRTreeItem extends BBox {
   area: number;
 }
 
-const HIT_PADDING_PX = 2;
-const MARGIN_PLAY_BUTTON_SIZE = 24;
+const HIT_PADDING_PX = 3;
+const MARGIN_PLAY_BUTTON_SIZE = 26;
+const HOVER_CLEAR_DELAY_MS = 320;
+const PLAY_CORRIDOR_PAD_Y = 14;
+const PLAY_CORRIDOR_PAD_X = 10;
 const TOOLTIP_WIDTH_PX = 256;
+
+const getTargetSentenceHighlightClass = (
+  isPinned: boolean,
+  listenMode: boolean
+): string => {
+  if (isPinned) {
+    return "bg-amber-300/20 ring-1 ring-amber-400/45";
+  }
+  return listenMode ? "bg-amber-300/20" : "bg-zinc-900/[0.045]";
+};
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, value));
+
+const computePlayButtonPosition = (
+  sentence: SentenceSpan,
+  width: number,
+  height: number
+): { left: number; top: number } | null => {
+  const [firstRect] = sentence.rects;
+  if (!firstRect) {
+    return null;
+  }
+  const left = clamp(
+    firstRect.x * width - MARGIN_PLAY_BUTTON_SIZE - 4,
+    4,
+    Math.max(4, width - MARGIN_PLAY_BUTTON_SIZE - 4)
+  );
+  const top = clamp(
+    firstRect.y * height +
+      (firstRect.h * height) / 2 -
+      MARGIN_PLAY_BUTTON_SIZE / 2,
+    4,
+    Math.max(4, height - MARGIN_PLAY_BUTTON_SIZE - 4)
+  );
+  return { left, top };
+};
+
+const isPointInPlayCorridor = (
+  x: number,
+  y: number,
+  sentence: SentenceSpan,
+  width: number,
+  height: number
+): boolean => {
+  const playPos = computePlayButtonPosition(sentence, width, height);
+  const [firstRect] = sentence.rects;
+  if (!(playPos && firstRect)) {
+    return false;
+  }
+  const rectLeft = firstRect.x * width;
+  const rectTop = firstRect.y * height;
+  const rectBottom = (firstRect.y + firstRect.h) * height;
+  const minX = playPos.left - PLAY_CORRIDOR_PAD_X;
+  const maxX = Math.max(
+    rectLeft + 16,
+    playPos.left + MARGIN_PLAY_BUTTON_SIZE + PLAY_CORRIDOR_PAD_X
+  );
+  const minY = Math.min(playPos.top, rectTop) - PLAY_CORRIDOR_PAD_Y;
+  const maxY =
+    Math.max(playPos.top + MARGIN_PLAY_BUTTON_SIZE, rectBottom) +
+    PLAY_CORRIDOR_PAD_Y;
+
+  return x >= minX && x <= maxX && y >= minY && y <= maxY;
+};
 
 const buildSentenceTree = (
   sentences: readonly SentenceSpan[],
@@ -324,6 +389,7 @@ export const PdfOverlayLayer = ({
   const [hoveredSentence, setHoveredSentence] = useState<SentenceSpan | null>(
     null
   );
+  const [pinnedSentenceId, setPinnedSentenceId] = useState<string | null>(null);
   const [hoveredAnnotationId, setHoveredAnnotationId] = useState<string | null>(
     null
   );
@@ -331,6 +397,30 @@ export const PdfOverlayLayer = ({
     null
   );
   const tooltipHoveredRef = useRef(false);
+  const playButtonHoveredRef = useRef(false);
+  const hoveredSentenceRef = useRef<SentenceSpan | null>(null);
+  const hoverClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  hoveredSentenceRef.current = hoveredSentence;
+
+  const cancelHoverClear = (): void => {
+    if (hoverClearTimerRef.current) {
+      clearTimeout(hoverClearTimerRef.current);
+      hoverClearTimerRef.current = null;
+    }
+  };
+
+  const scheduleHoverClear = (): void => {
+    if (hoverClearTimerRef.current) {
+      return;
+    }
+    hoverClearTimerRef.current = setTimeout(() => {
+      hoverClearTimerRef.current = null;
+      if (!playButtonHoveredRef.current) {
+        setHoveredSentence(null);
+      }
+    }, HOVER_CLEAR_DELAY_MS);
+  };
 
   const sentenceTree = useMemo(
     () => buildSentenceTree(sentences, width, height),
@@ -371,6 +461,15 @@ export const PdfOverlayLayer = ({
     return annotations.find((item) => item.id === targetId) ?? null;
   }, [annotations, hoveredAnnotationId, pinnedAnnotationId]);
 
+  const pinnedSentence = useMemo(() => {
+    if (!pinnedSentenceId) {
+      return null;
+    }
+    return sentences.find((item) => item.id === pinnedSentenceId) ?? null;
+  }, [pinnedSentenceId, sentences]);
+
+  const targetPlaySentence = pinnedSentence ?? hoveredSentence;
+
   useEffect(() => {
     const parent = overlayRef.current?.parentElement;
     if (!parent) {
@@ -380,6 +479,7 @@ export const PdfOverlayLayer = ({
     const handleMouseMove = (event: MouseEvent): void => {
       const target = event.target as HTMLElement | null;
       if (target?.closest("[data-overlay-interactive='true']")) {
+        cancelHoverClear();
         return;
       }
 
@@ -388,19 +488,34 @@ export const PdfOverlayLayer = ({
       const y = event.clientY - bounds.top;
 
       if (x < 0 || y < 0 || x > bounds.width || y > bounds.height) {
-        setHoveredSentence(null);
+        if (!playButtonHoveredRef.current) {
+          scheduleHoverClear();
+        }
         if (!tooltipHoveredRef.current) {
           setHoveredAnnotationId(null);
         }
         return;
       }
 
+      const currentHovered = hoveredSentenceRef.current;
+      if (
+        currentHovered &&
+        isPointInPlayCorridor(x, y, currentHovered, width, height)
+      ) {
+        cancelHoverClear();
+        return;
+      }
+
       const queryBox: BBox = { maxX: x, maxY: y, minX: x, minY: y };
       const sentenceHit = pickSmallestHit(sentenceTree.search(queryBox));
-      setHoveredSentence((prev) => {
-        const next = sentenceHit?.sentence ?? null;
-        return prev?.id === next?.id ? prev : next;
-      });
+      if (sentenceHit) {
+        cancelHoverClear();
+        setHoveredSentence((prev) =>
+          prev?.id === sentenceHit.sentence.id ? prev : sentenceHit.sentence
+        );
+      } else if (!playButtonHoveredRef.current) {
+        scheduleHoverClear();
+      }
 
       if (!tooltipHoveredRef.current) {
         const annotationHit = pickSmallestHit(annotationTree.search(queryBox));
@@ -412,7 +527,9 @@ export const PdfOverlayLayer = ({
     };
 
     const handleMouseLeave = (): void => {
-      setHoveredSentence(null);
+      if (!playButtonHoveredRef.current) {
+        scheduleHoverClear();
+      }
       if (!tooltipHoveredRef.current) {
         setHoveredAnnotationId(null);
       }
@@ -426,25 +543,34 @@ export const PdfOverlayLayer = ({
 
       setPinnedAnnotationId(null);
 
-      const shouldTriggerPlay = event.altKey || listenMode;
-      if (!shouldTriggerPlay) {
-        return;
-      }
-
       const selectedText = window.getSelection()?.toString().trim() ?? "";
-      if (selectedText.length > 0 && !event.altKey) {
-        return;
-      }
-
       const bounds = parent.getBoundingClientRect();
       const x = event.clientX - bounds.left;
       const y = event.clientY - bounds.top;
       const sentenceHit = pickSmallestHit(
         sentenceTree.search({ maxX: x, maxY: y, minX: x, minY: y })
       );
-      if (sentenceHit) {
-        event.preventDefault();
-        onPlaySentence(sentenceHit.sentence.id);
+
+      const shouldTriggerPlay = event.altKey || listenMode;
+      if (shouldTriggerPlay) {
+        if (selectedText.length > 0 && !event.altKey) {
+          return;
+        }
+        if (sentenceHit) {
+          event.preventDefault();
+          setPinnedSentenceId(null);
+          onPlaySentence(sentenceHit.sentence.id);
+        }
+        return;
+      }
+
+      // In normal reading mode, clicking a sentence pins its play button so
+      // the user can move the cursor to it reliably without it vanishing.
+      if (selectedText.length === 0) {
+        setPinnedSentenceId((prev) => {
+          const nextId = sentenceHit?.sentence.id ?? null;
+          return prev === nextId ? null : nextId;
+        });
       }
     };
 
@@ -453,49 +579,35 @@ export const PdfOverlayLayer = ({
     parent.addEventListener("click", handleClick);
 
     return () => {
+      cancelHoverClear();
       parent.removeEventListener("mousemove", handleMouseMove);
       parent.removeEventListener("mouseleave", handleMouseLeave);
       parent.removeEventListener("click", handleClick);
     };
-  }, [annotationTree, listenMode, onPlaySentence, sentenceTree]);
+  }, [annotationTree, height, listenMode, onPlaySentence, sentenceTree, width]);
 
   useEffect(() => {
-    if (!pinnedAnnotationId) {
+    if (!(pinnedAnnotationId || pinnedSentenceId)) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         setPinnedAnnotationId(null);
+        setPinnedSentenceId(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [pinnedAnnotationId]);
+  }, [pinnedAnnotationId, pinnedSentenceId]);
 
   const hoverPlayPosition = useMemo(() => {
-    if (!hoveredSentence || hoveredSentence.rects.length === 0) {
+    if (!targetPlaySentence || targetPlaySentence.rects.length === 0) {
       return null;
     }
-    const [firstRect] = hoveredSentence.rects;
-    if (!firstRect) {
-      return null;
-    }
-    const left = clamp(
-      firstRect.x * width - MARGIN_PLAY_BUTTON_SIZE - 6,
-      4,
-      Math.max(4, width - MARGIN_PLAY_BUTTON_SIZE - 4)
-    );
-    const top = clamp(
-      firstRect.y * height +
-        (firstRect.h * height) / 2 -
-        MARGIN_PLAY_BUTTON_SIZE / 2,
-      4,
-      Math.max(4, height - MARGIN_PLAY_BUTTON_SIZE - 4)
-    );
-    return { left, top };
-  }, [height, hoveredSentence, width]);
+    return computePlayButtonPosition(targetPlaySentence, width, height);
+  }, [height, targetPlaySentence, width]);
 
   return (
     <div
@@ -573,15 +685,18 @@ export const PdfOverlayLayer = ({
         );
       })}
 
-      {/* Subtle hover outline for sentence hit-testing */}
-      {hoveredSentence && hoveredSentence.id !== activeSentenceId
-        ? hoveredSentence.rects.map((rect, rectIdx) => (
+      {/* Subtle hover/pinned outline for sentence hit-testing */}
+      {targetPlaySentence && targetPlaySentence.id !== activeSentenceId
+        ? targetPlaySentence.rects.map((rect, rectIdx) => (
             <div
               className={cn(
                 "pointer-events-none absolute rounded-[2px] transition-colors duration-100",
-                listenMode ? "bg-amber-300/20" : "bg-zinc-900/[0.045]"
+                getTargetSentenceHighlightClass(
+                  pinnedSentence?.id === targetPlaySentence.id,
+                  listenMode
+                )
               )}
-              key={`hover-${hoveredSentence.id}-${rect.x}-${rect.y}-${rectIdx}`}
+              key={`hover-${targetPlaySentence.id}-${rect.x}-${rect.y}-${rectIdx}`}
               style={{
                 height: rect.h * height,
                 left: rect.x * width,
@@ -639,18 +754,34 @@ export const PdfOverlayLayer = ({
           ))
         : null}
 
-      {/* Inline left-margin Play from here button on sentence hover */}
-      {hoveredSentence && hoverPlayPosition ? (
+      {/* Inline left-margin Play from here button on sentence hover or pin */}
+      {targetPlaySentence && hoverPlayPosition ? (
         <button
           aria-label="Play from here"
           className={cn(
-            "pointer-events-auto absolute z-30 flex size-6 items-center justify-center rounded-full border border-zinc-200/90 bg-white/95 text-zinc-700 shadow-sm transition-all duration-100",
-            "hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-500"
+            "pointer-events-auto absolute z-30 flex size-[26px] cursor-pointer items-center justify-center rounded-full border bg-white/95 text-zinc-700 shadow-md transition-all duration-100",
+            pinnedSentence?.id === targetPlaySentence.id
+              ? "border-amber-400 bg-amber-50 text-amber-700 ring-2 ring-amber-400/30"
+              : "border-zinc-200/90 hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700",
+            "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-500"
           )}
           data-overlay-interactive="true"
           onClick={(event) => {
             event.stopPropagation();
-            onPlaySentence(hoveredSentence.id);
+            onPlaySentence(targetPlaySentence.id);
+            setPinnedSentenceId(null);
+          }}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onMouseEnter={() => {
+            playButtonHoveredRef.current = true;
+            cancelHoverClear();
+          }}
+          onMouseLeave={() => {
+            playButtonHoveredRef.current = false;
+            scheduleHoverClear();
           }}
           style={{
             left: hoverPlayPosition.left,
@@ -659,7 +790,7 @@ export const PdfOverlayLayer = ({
           title={
             listenMode
               ? "Play from here (Click)"
-              : "Play from here (Option/Alt + Click)"
+              : "Play from here (Click or Option/Alt + Click)"
           }
           type="button"
         >

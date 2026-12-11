@@ -37,6 +37,7 @@ import type {
   LocalModelId,
   LocalModelInfo,
   ModelDownloadProgress,
+  ModelStorageInfo,
   SkipRules,
   SynthesizedAudio,
   TtsProviderId,
@@ -74,6 +75,7 @@ export const IPC_CHANNELS = {
   EVT_AGENT_COMMAND: "evt:agent-command",
   EVT_AI_STREAM: "evt:ai-stream",
   EVT_CANVAS_SYNC: "evt:canvas-sync",
+  EVT_DOCUMENT_UPDATED: "evt:document-updated",
   EVT_INGESTION_PROGRESS: "evt:ingestion-progress",
   EVT_MODEL_DOWNLOAD: "evt:model-download",
   EVT_RAG_STATUS: "evt:rag-status",
@@ -81,7 +83,11 @@ export const IPC_CHANNELS = {
   EXPORT_DOCUMENT: "export:document",
   MODELS_DELETE: "models:delete",
   MODELS_DOWNLOAD: "models:download",
+  MODELS_GET_STORAGE_INFO: "models:get-storage-info",
   MODELS_LIST: "models:list",
+  MODELS_OPEN_STORAGE_DIR: "models:open-storage-dir",
+  MODELS_PICK_STORAGE_DIR: "models:pick-storage-dir",
+  MODELS_SET_STORAGE_DIR: "models:set-storage-dir",
   SECRETS_DELETE: "secrets:delete",
   SECRETS_SET: "secrets:set",
   SECRETS_STATUS: "secrets:status",
@@ -274,6 +280,17 @@ export interface DesktopApi {
   listLocalModels: () => Promise<LocalModelInfo[]>;
   downloadLocalModel: (modelId: LocalModelId) => Promise<LocalModelInfo>;
   deleteLocalModel: (modelId: LocalModelId) => Promise<void>;
+  getModelStorageInfo: () => Promise<ModelStorageInfo>;
+  pickModelStorageDir: () => Promise<string | null>;
+  setModelStorageDir: (input: {
+    directory: string | null;
+    moveExisting?: boolean;
+  }) => Promise<{
+    models: LocalModelInfo[];
+    settings: AppSettings;
+    storage: ModelStorageInfo;
+  }>;
+  openModelStorageDir: (directory?: string) => Promise<void>;
 
   // AI & RAG
   discoverLocalModels: () => Promise<DiscoveredLocalModel[]>;
@@ -329,6 +346,7 @@ export interface DesktopApi {
   exportDocument: (request: ExportRequest) => Promise<ExportResult>;
 
   // Push event subscriptions (each returns an unsubscribe fn)
+  onDocumentUpdated: (handler: (doc: ParsedDocument) => void) => () => void;
   onIngestionProgress: (
     handler: (event: IngestionProgressEvent) => void
   ) => () => void;

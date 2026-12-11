@@ -418,6 +418,22 @@ export const App = () => {
       return;
     }
     const unsubs: (() => void)[] = [
+      window.desktop.onDocumentUpdated((updatedDoc) => {
+        const workspace = useWorkspaceStore.getState();
+        if (
+          workspace.document?.metadata.documentHash ===
+          updatedDoc.metadata.documentHash
+        ) {
+          workspace.updateParsedDocument(updatedDoc);
+          useTtsStore
+            .getState()
+            .refreshDocumentSentences(
+              updatedDoc.metadata.documentHash,
+              updatedDoc.sentences
+            );
+        }
+      }),
+
       window.desktop.onIngestionProgress((progress) => {
         useWorkspaceStore.getState().setIngestionProgress(progress);
         if (progress.stage === "complete") {
@@ -615,13 +631,21 @@ export const App = () => {
           }}
         />
 
-        {/* Main 3-zone spatial workspace: Left AI Companion | Center Paper Studio | Right Inspector */}
+        {/* Main 3-zone spatial workspace: Left Outline & Inspector | Center Paper Studio | Right AI Companion */}
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <Group className="h-full w-full" orientation="horizontal">
-            {aiPanelOpen ? (
+            {tocOpen ? (
               <>
-                <Panel defaultSize="27%" maxSize="44%" minSize="20%">
-                  <AiChatPanel />
+                <Panel
+                  defaultSize="20%"
+                  id="left-inspector"
+                  maxSize="32%"
+                  minSize="14%"
+                >
+                  <TocSidebar
+                    onOpenFilePath={openDocumentByPath}
+                    onOpenFilePicker={handleOpenPdfPicker}
+                  />
                 </Panel>
                 <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
                   <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
@@ -629,7 +653,11 @@ export const App = () => {
               </>
             ) : null}
 
-            <Panel defaultSize={centerPanelDefaultSize} minSize="34%">
+            <Panel
+              defaultSize={centerPanelDefaultSize}
+              id="center-paper"
+              minSize="34%"
+            >
               <div className="flex h-full w-full flex-col px-1.5 py-2">
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-[#f4f4f2] text-zinc-900 shadow-2xl ring-1 shadow-black/45 ring-white/[0.1]">
                   <TopBar
@@ -657,7 +685,12 @@ export const App = () => {
                 <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
                   <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
                 </Separator>
-                <Panel defaultSize="30%" maxSize="50%" minSize="20%">
+                <Panel
+                  defaultSize="30%"
+                  id="docked-canvas"
+                  maxSize="50%"
+                  minSize="20%"
+                >
                   <div className="h-full w-full py-2 pr-1.5">
                     <div className="bg-surface-inset h-full w-full overflow-hidden rounded-2xl border border-white/[0.08] shadow-xl shadow-black/35">
                       <ConceptCanvas
@@ -670,16 +703,18 @@ export const App = () => {
               </>
             ) : null}
 
-            {tocOpen ? (
+            {aiPanelOpen ? (
               <>
                 <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
                   <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
                 </Separator>
-                <Panel defaultSize="20%" maxSize="32%" minSize="14%">
-                  <TocSidebar
-                    onOpenFilePath={openDocumentByPath}
-                    onOpenFilePicker={handleOpenPdfPicker}
-                  />
+                <Panel
+                  defaultSize="27%"
+                  id="right-ai"
+                  maxSize="44%"
+                  minSize="20%"
+                >
+                  <AiChatPanel />
                 </Panel>
               </>
             ) : null}

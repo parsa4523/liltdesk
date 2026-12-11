@@ -79,6 +79,7 @@ const COMFORT_TARGET_RATIO = 0.38;
 const MAX_DEVICE_PIXEL_RATIO = 2.5;
 const PNG_DATA_URL_PREFIX = "data:image/png;base64,";
 const PDF_FILE_RE = /\.pdf$/iu;
+const WHITESPACE_COLLAPSE_RE = /\s+/gu;
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
 
@@ -97,19 +98,29 @@ const getBasePageDimensions = (
   };
 };
 
-const rectsIntersect = (a: NormalizedRect, b: NormalizedRect): boolean =>
-  a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const SELECTION_HIT_TOLERANCE = 0.006;
+
+const rectsIntersect = (
+  a: NormalizedRect,
+  b: NormalizedRect,
+  pad = 0
+): boolean =>
+  a.x - pad < b.x + b.w &&
+  a.x + a.w + pad > b.x &&
+  a.y - pad < b.y + b.h &&
+  a.y + a.h + pad > b.y;
 
 const findOverlappingSentenceIds = (
   sentences: readonly SentenceSpan[],
-  selectionRects: readonly NormalizedRect[]
+  selectionRects: readonly NormalizedRect[],
+  selectedText?: string
 ): string[] => {
   const matched: string[] = [];
   for (const sentence of sentences) {
     let overlaps = false;
     for (const sRect of sentence.rects) {
       for (const selRect of selectionRects) {
-        if (rectsIntersect(sRect, selRect)) {
+        if (rectsIntersect(sRect, selRect, SELECTION_HIT_TOLERANCE)) {
           overlaps = true;
           break;
         }
@@ -122,7 +133,49 @@ const findOverlappingSentenceIds = (
       matched.push(sentence.id);
     }
   }
-  return matched;
+
+  if (matched.length > 0 || sentences.length === 0) {
+    return matched;
+  }
+
+  // Fallback 1: text substring match on the same page
+  const normalizedSelected = (selectedText ?? "")
+    .toLowerCase()
+    .replaceAll(WHITESPACE_COLLAPSE_RE, " ")
+    .trim();
+  if (normalizedSelected.length >= 4) {
+    const snippet = normalizedSelected.slice(0, 40);
+    const byText = sentences.find((s) =>
+      s.rawText
+        .toLowerCase()
+        .replaceAll(WHITESPACE_COLLAPSE_RE, " ")
+        .includes(snippet)
+    );
+    if (byText) {
+      return [byText.id];
+    }
+  }
+
+  // Fallback 2: vertically closest sentence on the page
+  const [firstSel] = selectionRects;
+  if (!firstSel) {
+    return [];
+  }
+  const selCenterY = firstSel.y + firstSel.h / 2;
+  let closestId: string | null = null;
+  let closestDist = Number.POSITIVE_INFINITY;
+  for (const sentence of sentences) {
+    const [sRect] = sentence.rects;
+    if (!sRect) {
+      continue;
+    }
+    const dist = Math.abs(sRect.y + sRect.h / 2 - selCenterY);
+    if (dist < closestDist) {
+      closestDist = dist;
+      closestId = sentence.id;
+    }
+  }
+  return closestId ? [closestId] : [];
 };
 
 const canvasToPngBytes = (canvas: HTMLCanvasElement): Uint8Array => {
@@ -205,6 +258,51 @@ const isEditableElement = (target: EventTarget | null): boolean => {
   );
 };
 
+const computeSelectionPopoverAnchor = (
+  rangeBounds: DOMRect,
+  viewportBounds: DOMRect
+): { anchorX: number; anchorY: number } => {
+  const anchorX = Math.max(
+    140,
+    Math.min(
+      viewportBounds.width - 140,
+      rangeBounds.left + rangeBounds.width / 2 - viewportBounds.left
+    )
+  );
+  const aboveY = rangeBounds.top - viewportBounds.top - 48;
+  const belowY = rangeBounds.bottom - viewportBounds.top + 10;
+  const anchorY =
+    aboveY >= 12
+      ? aboveY
+      : Math.min(Math.max(12, viewportBounds.height - 56), belowY);
+  return { anchorX, anchorY };
+};
+
+const normalizeRangeRects = (
+  clientRects: readonly DOMRect[],
+  pageBounds: DOMRect
+): NormalizedRect[] => {
+  const normalizedRects: NormalizedRect[] = [];
+  for (const rect of clientRects) {
+    if (rect.width < 1 || rect.height < 1) {
+      continue;
+    }
+    const left = clamp01((rect.left - pageBounds.left) / pageBounds.width);
+    const top = clamp01((rect.top - pageBounds.top) / pageBounds.height);
+    const right = clamp01((rect.right - pageBounds.left) / pageBounds.width);
+    const bottom = clamp01((rect.bottom - pageBounds.top) / pageBounds.height);
+    if (right - left > 0.001 && bottom - top > 0.001) {
+      normalizedRects.push({
+        h: bottom - top,
+        w: right - left,
+        x: left,
+        y: top,
+      });
+    }
+  }
+  return normalizedRects;
+};
+
 const extractSelectionFromDom = (
   viewportEl: HTMLElement,
   sentencesByPage: ReadonlyMap<number, SentenceSpan[]>
@@ -246,45 +344,24 @@ const extractSelectionFromDom = (
     return null;
   }
 
-  const clientRects = [...range.getClientRects()];
-  const normalizedRects: NormalizedRect[] = [];
-  for (const rect of clientRects) {
-    if (rect.width < 1 || rect.height < 1) {
-      continue;
-    }
-    const left = clamp01((rect.left - pageBounds.left) / pageBounds.width);
-    const top = clamp01((rect.top - pageBounds.top) / pageBounds.height);
-    const right = clamp01((rect.right - pageBounds.left) / pageBounds.width);
-    const bottom = clamp01((rect.bottom - pageBounds.top) / pageBounds.height);
-    if (right - left > 0.001 && bottom - top > 0.001) {
-      normalizedRects.push({
-        h: bottom - top,
-        w: right - left,
-        x: left,
-        y: top,
-      });
-    }
-  }
-
+  const normalizedRects = normalizeRangeRects(
+    [...range.getClientRects()],
+    pageBounds
+  );
   if (normalizedRects.length === 0) {
     return null;
   }
 
-  const rangeBounds = range.getBoundingClientRect();
-  const viewportBounds = viewportEl.getBoundingClientRect();
-  const anchorX = Math.max(
-    140,
-    Math.min(
-      viewportBounds.width - 140,
-      rangeBounds.left + rangeBounds.width / 2 - viewportBounds.left
-    )
+  const { anchorX, anchorY } = computeSelectionPopoverAnchor(
+    range.getBoundingClientRect(),
+    viewportEl.getBoundingClientRect()
   );
-  const anchorY = Math.max(12, rangeBounds.top - viewportBounds.top - 48);
 
   const pageSentences = sentencesByPage.get(pageNumber) ?? [];
   const sentenceIds = findOverlappingSentenceIds(
     pageSentences,
-    normalizedRects
+    normalizedRects,
+    selectedText
   );
 
   return {
@@ -464,6 +541,11 @@ const SelectionActionPopover = ({
     data-selection-popover="true"
     onMouseDown={(event) => {
       event.preventDefault();
+      event.stopPropagation();
+    }}
+    onPointerDown={(event) => {
+      event.preventDefault();
+      event.stopPropagation();
     }}
     role="toolbar"
     style={{
@@ -506,15 +588,20 @@ const SelectionActionPopover = ({
     </button>
 
     <button
-      className="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/[0.1] disabled:opacity-40"
+      className="text-foreground inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/[0.12] disabled:opacity-40"
       disabled={floating.selection.sentenceIds.length === 0}
-      onClick={() => {
+      onClick={(event) => {
+        event.stopPropagation();
         onReadSelection(floating.selection);
+      }}
+      onMouseDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
       }}
       type="button"
     >
       <Play className="size-3 fill-current" />
-      <span>Read</span>
+      <span>Play</span>
     </button>
   </div>
 );

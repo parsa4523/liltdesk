@@ -3,7 +3,7 @@ import {
   FolderOpen,
   Headphones,
   Loader2,
-  PanelRight,
+  PanelLeft,
   Search,
   Settings,
   Shapes,
@@ -147,19 +147,19 @@ export const IconRail = ({ onOpenPdf }: IconRailProps) => {
         />
 
         <RailButton
+          active={tocOpen}
+          icon={<PanelLeft className="size-4" />}
+          label="Document Outline & Notes"
+          onClick={toggleToc}
+          shortcut="mod+\\"
+        />
+
+        <RailButton
           active={aiPanelOpen}
           icon={<Sparkles className="size-4" />}
           label="AI Companion"
           onClick={toggleAiPanel}
           shortcut="mod+shift+a"
-        />
-
-        <RailButton
-          active={tocOpen}
-          icon={<PanelRight className="size-4" />}
-          label="Document Outline & Notes"
-          onClick={toggleToc}
-          shortcut="mod+\\"
         />
 
         <RailButton

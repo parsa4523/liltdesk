@@ -27,6 +27,10 @@ export interface TtsStoreState {
     sentences: SentenceSpan[],
     skipRules: SkipRules
   ) => void;
+  refreshDocumentSentences: (
+    documentHash: string,
+    sentences: SentenceSpan[]
+  ) => void;
   setVoices: (voices: VoiceProfile[]) => void;
   setSkipRules: (rules: SkipRules) => void;
   setLocalModels: (models: LocalModelInfo[]) => void;
@@ -105,6 +109,9 @@ export const useTtsStore = create<TtsStoreState>((set, get) => {
     playback: engine.getState(),
     prevSentence: async () => {
       await engine.prevSentence();
+    },
+    refreshDocumentSentences: (documentHash, sentences) => {
+      engine.refreshDocumentSentences(documentHash, sentences);
     },
     resume: async () => {
       await engine.resume();

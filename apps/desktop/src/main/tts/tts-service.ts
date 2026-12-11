@@ -31,7 +31,9 @@ export interface TtsServiceOptions {
   getApiKey: (
     provider: ProviderApiKeyId
   ) => Promise<string | null> | string | null;
+  getModelsRoot?: () => string;
   getSettings: () => AppSettings;
+  resourcesPath?: string;
   swiftSourcePath?: string;
   userDataPath: string;
 }
@@ -67,13 +69,10 @@ export class TtsService {
 
     this.modelManager = new ModelManager({
       fetchImpl: options.fetchImpl,
-      getAudioCppConverterPath: () => {
-        const serverPath = this.getSettings().tts.audioCppBinaryPath;
-        if (!serverPath) {
-          return;
-        }
-        return serverPath.replace("audiocpp_server", "audiocpp_convert");
-      },
+      getAudioCppBinaryOverride: () =>
+        this.getSettings().tts.audioCppBinaryPath,
+      getModelsRoot: options.getModelsRoot,
+      resourcesPath: options.resourcesPath,
       userDataPath: options.userDataPath,
     });
 
@@ -237,16 +236,31 @@ export class TtsService {
     return this.modelManager.listModels();
   }
 
-  downloadModel(
+  async downloadModel(
     modelId: LocalModelId,
     onProgress?: (progress: ModelDownloadProgress) => void,
     signal?: AbortSignal
   ): Promise<LocalModelInfo> {
-    return this.modelManager.downloadModel(modelId, onProgress, signal);
+    const info = await this.modelManager.downloadModel(
+      modelId,
+      onProgress,
+      signal
+    );
+    if (modelId === "kokoro-82m" || modelId === "mms-300m-aligner") {
+      await this.audioCppProvider.shutdown();
+    }
+    return info;
   }
 
   async deleteModel(modelId: LocalModelId): Promise<void> {
+    if (modelId === "kokoro-82m" || modelId === "mms-300m-aligner") {
+      await this.audioCppProvider.shutdown();
+    }
     await this.modelManager.deleteModel(modelId);
+  }
+
+  async restartAudioCpp(): Promise<void> {
+    await this.audioCppProvider.shutdown();
   }
 
   async shutdown(): Promise<void> {

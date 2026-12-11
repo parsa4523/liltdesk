@@ -1,14 +1,16 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 import log from "electron-log";
 import started from "electron-squirrel-startup";
 
 import {
   computeFileSha256,
-  ingestPdfFile,
+  ingestPdfFast,
   reanalyzeWithOcrPage,
+  refineDocumentWithDocling,
+  resetDoclingPipeline,
 } from "./core/ingestion/pdf-ingestor";
 import { AgentUiBridge } from "./main/ai/agent-bridge";
 import type { AgentUiBridgeReply } from "./main/ai/agent-bridge";
@@ -268,6 +270,19 @@ const main = async (): Promise<void> => {
   const paths = createAppPaths(userDataDir, process.resourcesPath);
 
   const settingsStore = new SettingsStore(paths);
+  const initialSettings = settingsStore.load();
+  if (initialSettings.storage?.modelsDir) {
+    try {
+      paths.setModelsDir(initialSettings.storage.modelsDir);
+    } catch (error) {
+      log.warn(
+        "[main] Configured custom models directory is inaccessible; falling back to default:",
+        error
+      );
+      paths.setModelsDir(null);
+    }
+  }
+
   const keychain = new ElectronKeychainService(paths);
   const db = new DatabaseManager(paths, { isPackaged: app.isPackaged });
   const canvasStorage = new CanvasStorage(paths);
@@ -275,12 +290,14 @@ const main = async (): Promise<void> => {
 
   const ttsService = new TtsService({
     getApiKey: (provider) => keychain.getKey(provider),
+    getModelsRoot: () => paths.modelsDir,
     getSettings: () => settingsStore.get(),
+    resourcesPath: process.resourcesPath,
     userDataPath: userDataDir,
   });
 
   const embeddingService = new EmbeddingService({
-    cacheDir: paths.embeddingModelsDir,
+    getCacheDir: () => paths.embeddingModelsDir,
   });
 
   const ragIndex = new RagIndexManager({
@@ -435,12 +452,16 @@ const main = async (): Promise<void> => {
     return result.filePaths[0] ?? null;
   });
 
+  const activeLayoutRefinements = new Set<string>();
+
   ipcMain.handle(IPC_CHANNELS.DOC_OPEN, async (_event, rawPayload: unknown) => {
     const { filePath } = OpenDocumentPayloadSchema.parse(rawPayload);
     const settings = settingsStore.get();
     const documentHash = await computeFileSha256(filePath);
 
     let parsed = db.loadParsedDocument(documentHash);
+    let backgroundRefinementTask: (() => Promise<void>) | null = null;
+
     if (parsed) {
       parsed = {
         ...parsed,
@@ -451,10 +472,9 @@ const main = async (): Promise<void> => {
         },
       };
     } else {
-      parsed = await ingestPdfFile({
+      const fastResult = await ingestPdfFast({
         dictionary: settings.tts.pronunciationDictionary,
         filePath,
-        layoutModelsDir: paths.layoutModelsDir,
         onProgress: (progress) => {
           sendToWindow(
             mainWindow,
@@ -463,7 +483,44 @@ const main = async (): Promise<void> => {
           );
         },
       });
+      parsed = fastResult.document;
       db.saveParsedDocument(parsed);
+
+      if (
+        fastResult.needsLayoutRefinement &&
+        !activeLayoutRefinements.has(documentHash)
+      ) {
+        const snapshotDoc = parsed;
+        backgroundRefinementTask = async () => {
+          activeLayoutRefinements.add(documentHash);
+          try {
+            const refined = await refineDocumentWithDocling({
+              dictionary: settingsStore.get().tts.pronunciationDictionary,
+              existing: snapshotDoc,
+              filePath,
+              layoutModelsDir: paths.layoutModelsDir,
+              pdfOutline: fastResult.pdfOutline,
+              rawPages: fastResult.rawPages,
+            });
+            if (refined) {
+              db.saveParsedDocument(refined.document);
+              ragIndex.invalidate(documentHash);
+              sendToWindow(
+                mainWindow,
+                IPC_CHANNELS.EVT_DOCUMENT_UPDATED,
+                refined.document
+              );
+            }
+          } catch (error) {
+            log.warn(
+              "[main] Background layout refinement failed (keeping geometric reading order):",
+              error
+            );
+          } finally {
+            activeLayoutRefinements.delete(documentHash);
+          }
+        };
+      }
     }
 
     const existingRecent = db.getRecentDocument(documentHash);
@@ -490,6 +547,10 @@ const main = async (): Promise<void> => {
       stage: "complete",
       totalPages: parsed.metadata.pageCount,
     });
+
+    if (backgroundRefinementTask) {
+      void backgroundRefinementTask();
+    }
 
     return parsed;
   });
@@ -682,6 +743,89 @@ const main = async (): Promise<void> => {
     IPC_CHANNELS.MODELS_DELETE,
     (_event, payload: { modelId: LocalModelId }) =>
       ttsService.deleteModel(payload.modelId)
+  );
+
+  ipcMain.handle(IPC_CHANNELS.MODELS_GET_STORAGE_INFO, () =>
+    ttsService
+      .getModelManager()
+      .getStorageInfo(
+        paths.defaultModelsDir,
+        settingsStore.get().tts.audioCppBinaryPath
+      )
+  );
+
+  ipcMain.handle(IPC_CHANNELS.MODELS_PICK_STORAGE_DIR, async () => {
+    const parentWindow = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const dialogOptions: Electron.OpenDialogOptions = {
+      defaultPath: paths.modelsDir,
+      properties: ["openDirectory", "createDirectory"],
+      title: "Select Model Storage Directory",
+    };
+    const result = parentWindow
+      ? await dialog.showOpenDialog(parentWindow, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.MODELS_SET_STORAGE_DIR,
+    async (
+      _event,
+      payload: { directory: string | null; moveExisting?: boolean }
+    ) => {
+      const previousModelsDir = paths.modelsDir;
+      const targetModelsDir = payload.directory?.trim()
+        ? path.resolve(payload.directory.trim())
+        : paths.defaultModelsDir;
+
+      await ttsService.restartAudioCpp();
+
+      if (payload.moveExisting && previousModelsDir !== targetModelsDir) {
+        await ttsService
+          .getModelManager()
+          .migrateModelsDirectory(previousModelsDir, targetModelsDir);
+      }
+
+      paths.setModelsDir(
+        targetModelsDir === paths.defaultModelsDir ? null : targetModelsDir
+      );
+      embeddingService.resetCache();
+      resetDoclingPipeline();
+
+      const updatedSettings = settingsStore.update({
+        storage: {
+          modelsDir: paths.isCustomModelsDir() ? paths.modelsDir : "",
+        },
+      });
+
+      const [models, storage] = await Promise.all([
+        ttsService.listModels(),
+        ttsService
+          .getModelManager()
+          .getStorageInfo(
+            paths.defaultModelsDir,
+            updatedSettings.tts.audioCppBinaryPath
+          ),
+      ]);
+
+      return {
+        models,
+        settings: updatedSettings,
+        storage,
+      };
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.MODELS_OPEN_STORAGE_DIR,
+    async (_event, payload?: { directory?: string }) => {
+      const target = payload?.directory?.trim() || paths.modelsDir;
+      paths.ensureBaseDirs();
+      await shell.openPath(target);
+    }
   );
 
   // AI & RAG

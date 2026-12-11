@@ -350,6 +350,7 @@ describe("AudioCppProvider graceful degradation & ModelManager", () => {
       "mms-300m-aligner",
       "bge-small-en-v1.5",
       "nomic-embed-text-v1.5",
+      "docling-layout-heron",
     ]);
 
     const wavBytes = encodePcmToWav(new Uint8Array(4800), {
@@ -413,5 +414,71 @@ describe("AudioCppProvider graceful degradation & ModelManager", () => {
 
     const info = await stat(filePath);
     expect(info.size).toBeGreaterThan(0);
+  });
+
+  test("rejects non-GGUF legacy files at kokoro-82m.gguf and accepts valid GGUF magic header", async () => {
+    const userDataPath = await makeTempDir("model-gguf-check-");
+    const manager = new ModelManager({ userDataPath });
+    const ttsDir = path.join(userDataPath, "models", "tts");
+    const kokoroPath = path.join(ttsDir, "kokoro-82m.gguf");
+    await import("node:fs/promises").then((fsMod) =>
+      fsMod.mkdir(ttsDir, { recursive: true })
+    );
+
+    // Simulate legacy PyTorch ZIP/pickle .pth saved as .gguf
+    await writeFile(kokoroPath, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]));
+    const invalidModels = await manager.listModels();
+    const invalidKokoro = invalidModels.find((m) => m.id === "kokoro-82m");
+    expect(invalidKokoro?.installed).toBe(false);
+    expect(invalidKokoro?.invalidReason).toContain("GGUF");
+    expect(await manager.getModelPath("kokoro-82m")).toBeNull();
+
+    // Write a valid GGUF magic header
+    await writeFile(
+      kokoroPath,
+      Buffer.from("GGUF\u0003\u0000\u0000\u0000", "binary")
+    );
+    const validModels = await manager.listModels();
+    const validKokoro = validModels.find((m) => m.id === "kokoro-82m");
+    expect(validKokoro?.installed).toBe(true);
+    expect(validKokoro?.invalidReason).toBeUndefined();
+    expect(await manager.getModelPath("kokoro-82m")).toBe(kokoroPath);
+  });
+
+  test("reports model storage stats and migrates models to a custom directory", async () => {
+    const userDataPath = await makeTempDir("model-storage-src-");
+    const customModelsDir = await makeTempDir("model-storage-dst-");
+    let activeRoot = path.join(userDataPath, "models");
+    const manager = new ModelManager({
+      getModelsRoot: () => activeRoot,
+      userDataPath,
+    });
+
+    const ttsDir = path.join(activeRoot, "tts");
+    await import("node:fs/promises").then((fsMod) =>
+      fsMod.mkdir(ttsDir, { recursive: true })
+    );
+    await writeFile(
+      path.join(ttsDir, "kokoro-82m.gguf"),
+      Buffer.from("GGUF\u0003\u0000\u0000\u0000test-data", "binary")
+    );
+
+    const before = await manager.getStorageInfo(
+      path.join(userDataPath, "models")
+    );
+    expect(before.isCustom).toBe(false);
+    expect(before.totalSizeBytes).toBeGreaterThan(0);
+
+    await manager.migrateModelsDirectory(activeRoot, customModelsDir);
+    activeRoot = customModelsDir;
+
+    const after = await manager.getStorageInfo(
+      path.join(userDataPath, "models")
+    );
+    expect(after.isCustom).toBe(true);
+    expect(after.modelsDir).toBe(path.resolve(customModelsDir));
+    expect(await manager.getModelPath("kokoro-82m")).toBe(
+      path.join(customModelsDir, "tts", "kokoro-82m.gguf")
+    );
   });
 });

@@ -108,20 +108,43 @@ export type LocalModelId =
   | "kokoro-82m"
   | "mms-300m-aligner"
   | "bge-small-en-v1.5"
-  | "nomic-embed-text-v1.5";
+  | "nomic-embed-text-v1.5"
+  | "docling-layout-heron";
+
+export type LocalModelCategory = "tts" | "aligner" | "embedding" | "layout";
 
 export interface LocalModelInfo {
   id: LocalModelId;
   name: string;
-  category: "tts" | "aligner" | "embedding";
+  category: LocalModelCategory;
   sizeMb: number;
+  sizeBytesOnDisk?: number;
   license: string;
   description: string;
   installed: boolean;
+  invalidReason?: string;
   localPath?: string;
   sha256?: string;
   downloadUrl: string;
   requiresConversion?: boolean;
+}
+
+export interface ModelStorageSubdirInfo {
+  key: "tts" | "embeddings" | "layout" | "ocr";
+  label: string;
+  path: string;
+  sizeBytes: number;
+  fileCount: number;
+}
+
+export interface ModelStorageInfo {
+  modelsDir: string;
+  defaultModelsDir: string;
+  isCustom: boolean;
+  totalSizeBytes: number;
+  audioCppRuntimeInstalled: boolean;
+  audioCppBinaryPath?: string;
+  subdirectories: ModelStorageSubdirInfo[];
 }
 
 export interface ModelDownloadProgress {

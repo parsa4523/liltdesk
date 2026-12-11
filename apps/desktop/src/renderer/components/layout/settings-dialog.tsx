@@ -1,23 +1,29 @@
 import {
   CheckCircle2,
   Cpu,
-  Download,
   HardDrive,
   KeyRound,
   Layers,
   Loader2,
   Plus,
   RefreshCw,
-  ShieldAlert,
   Sparkles,
   Trash2,
   Volume2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "sonner";
 
+import { ModelRegistryTab } from "@/components/layout/model-registry-tab";
+import { SearchableModelPicker } from "@/components/ui/model-picker";
 import { Segmented } from "@/components/ui/segmented-control";
+import {
+  buildEmbeddingRoleOptions,
+  buildLlmRoleOptions,
+  makeOptionKey,
+} from "@/lib/model-catalog";
+import type { RoleModelOption } from "@/lib/model-catalog";
 
 import type {
   DiscoveredLocalModel,
@@ -35,13 +41,12 @@ import type {
 import type {
   LocalModelId,
   LocalModelInfo,
-  ModelDownloadProgress,
+  ModelStorageInfo,
   PronunciationEntry,
   SkipRules,
   TtsProviderId,
   VoiceProfile,
 } from "../../../shared/types/tts";
-import { cn } from "../../lib/cn";
 import { useTtsStore } from "../../store/tts-store";
 import { useWorkspaceStore } from "../../store/workspace-store";
 import {
@@ -61,7 +66,7 @@ const SETTINGS_TABS: readonly {
 }[] = [
   { id: "ai", label: "AI & Keys" },
   { id: "tts", label: "TTS & Speech" },
-  { id: "models", label: "Model Manager" },
+  { id: "models", label: "Model Registry" },
   { id: "canvas-rag", label: "Canvas & RAG" },
 ];
 
@@ -139,12 +144,6 @@ const DEFAULT_SKIP_RULE_FIELDS: readonly {
 
 const COMMA_SPLIT_REGEX = /\s*,\s*/u;
 
-const isNonCommercialLicense = (license: string): boolean =>
-  license.toUpperCase().includes("NC");
-
-const formatMb = (bytes: number): string =>
-  `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-
 interface SettingsSectionProps {
   title: string;
   description?: string;
@@ -181,6 +180,7 @@ interface ModelProfileEditorProps {
   title: string;
   subtitle: string;
   profile: ModelProfileConfig;
+  options: readonly RoleModelOption[];
   onChange: (next: ModelProfileConfig) => void;
 }
 
@@ -189,12 +189,42 @@ const ModelProfileEditor = ({
   title,
   subtitle,
   profile,
+  options,
   onChange,
 }: ModelProfileEditorProps) => (
   <div className="bg-surface-inset space-y-3 rounded-xl p-3.5">
     <div>
       <div className="text-xs font-medium text-zinc-100">{title}</div>
       <div className="text-[11px] text-zinc-400">{subtitle}</div>
+    </div>
+
+    <div className="space-y-1">
+      <span className="block text-[11px] text-zinc-400">
+        Quick Search &amp; Switch Model
+      </span>
+      <SearchableModelPicker
+        allowCustom
+        ariaLabel={`Select ${title} model`}
+        onSelect={(opt) =>
+          onChange({
+            ...profile,
+            baseUrl: opt.baseUrl,
+            modelId: opt.modelId,
+            provider: opt.providerKey as LlmProviderType,
+            supportsVision: opt.supportsVision ?? profile.supportsVision,
+          })
+        }
+        onSelectCustom={(customId) =>
+          onChange({
+            ...profile,
+            modelId: customId,
+          })
+        }
+        options={options}
+        searchPlaceholder={`Search ${title.toLowerCase()} models…`}
+        value={makeOptionKey(profile.provider, profile.modelId)}
+        variant="field"
+      />
     </div>
 
     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -274,11 +304,13 @@ const ModelProfileEditor = ({
 );
 
 interface EmbeddingProfileEditorProps {
+  options: readonly RoleModelOption[];
   profile: EmbeddingProfileConfig;
   onChange: (next: EmbeddingProfileConfig) => void;
 }
 
 const EmbeddingProfileEditor = ({
+  options,
   profile,
   onChange,
 }: EmbeddingProfileEditorProps) => (
@@ -290,6 +322,35 @@ const EmbeddingProfileEditor = ({
       <div className="text-[11px] text-zinc-400">
         Used for semantic vector retrieval alongside BM25 lexical search
       </div>
+    </div>
+
+    <div className="space-y-1">
+      <span className="block text-[11px] text-zinc-400">
+        Quick Search &amp; Switch Embedding Model
+      </span>
+      <SearchableModelPicker
+        allowCustom
+        ariaLabel="Select Embedding model"
+        onSelect={(opt) =>
+          onChange({
+            ...profile,
+            baseUrl: opt.baseUrl,
+            dimensions: opt.dimensions ?? profile.dimensions,
+            modelId: opt.modelId,
+            provider: opt.providerKey as EmbeddingProviderType,
+          })
+        }
+        onSelectCustom={(customId) =>
+          onChange({
+            ...profile,
+            modelId: customId,
+          })
+        }
+        options={options}
+        searchPlaceholder="Search embedding models…"
+        value={makeOptionKey(profile.provider, profile.modelId)}
+        variant="field"
+      />
     </div>
 
     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
@@ -510,6 +571,7 @@ interface AiAndKeysTabProps {
   settings: AppSettings;
   secretStatuses: SecretKeyStatus;
   discoveredModels: DiscoveredLocalModel[];
+  localModels: LocalModelInfo[];
   isDiscovering: boolean;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   onDiscoverLocal: () => Promise<void>;
@@ -521,12 +583,45 @@ const AiAndKeysTab = ({
   settings,
   secretStatuses,
   discoveredModels,
+  localModels,
   isDiscovering,
   onUpdateSettings,
   onDiscoverLocal,
   onSaveKey,
   onDeleteKey,
 }: AiAndKeysTabProps) => {
+  const chatOptions = useMemo(
+    () =>
+      buildLlmRoleOptions({
+        activeProfile: settings.chatModel,
+        discoveredLocalModels: discoveredModels,
+        role: "chat",
+        secretStatuses,
+      }),
+    [discoveredModels, secretStatuses, settings.chatModel]
+  );
+
+  const visionOptions = useMemo(
+    () =>
+      buildLlmRoleOptions({
+        activeProfile: settings.visionModel,
+        discoveredLocalModels: discoveredModels,
+        role: "vision",
+        secretStatuses,
+      }),
+    [discoveredModels, secretStatuses, settings.visionModel]
+  );
+
+  const embeddingOptions = useMemo(
+    () =>
+      buildEmbeddingRoleOptions({
+        activeProfile: settings.embeddingModel,
+        discoveredLocalModels: discoveredModels,
+        localModels,
+        secretStatuses,
+      }),
+    [discoveredModels, localModels, secretStatuses, settings.embeddingModel]
+  );
   const applyDiscoveredModel = (
     model: DiscoveredLocalModel,
     target: "chat" | "vision" | "embedding"
@@ -637,6 +732,7 @@ const AiAndKeysTab = ({
             onChange={(chatModel) => {
               onUpdateSettings({ chatModel });
             }}
+            options={chatOptions}
             profile={settings.chatModel}
             subtitle="Primary model for document Q&A, tool execution, and canvas generation"
             title="Chat / Reasoning"
@@ -647,6 +743,7 @@ const AiAndKeysTab = ({
             onChange={(visionModel) => {
               onUpdateSettings({ visionModel });
             }}
+            options={visionOptions}
             profile={settings.visionModel}
             subtitle="Used for inspecting figures, equations, plots, and canvas sketches"
             title="Vision"
@@ -656,6 +753,7 @@ const AiAndKeysTab = ({
             onChange={(embeddingModel) => {
               onUpdateSettings({ embeddingModel });
             }}
+            options={embeddingOptions}
             profile={settings.embeddingModel}
           />
         </div>
@@ -1098,233 +1196,6 @@ const TtsAndSpeechTab = ({
   );
 };
 
-interface ModelProgressBannerProps {
-  progress: ModelDownloadProgress | undefined;
-}
-
-const isProgressActive = (
-  progress: ModelDownloadProgress | undefined
-): boolean =>
-  progress?.status === "downloading" ||
-  progress?.status === "verifying" ||
-  progress?.status === "converting";
-
-const ModelProgressBanner = ({ progress }: ModelProgressBannerProps) => {
-  if (!progress) {
-    return null;
-  }
-
-  if (isProgressActive(progress)) {
-    return (
-      <div className="space-y-1">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-amber-300 capitalize">
-            {progress.message ?? progress.status}
-          </span>
-          <span className="font-mono text-zinc-400">
-            {Math.round(progress.percent)}%
-            {progress.totalBytes > 0
-              ? ` (${formatMb(progress.bytesDownloaded)} / ${formatMb(progress.totalBytes)})`
-              : ""}
-          </span>
-        </div>
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-          <div
-            className="h-full rounded-full bg-amber-400 transition-all duration-200"
-            style={{
-              width: `${Math.max(2, Math.min(100, progress.percent))}%`,
-            }}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  if (progress.status === "error" && progress.message) {
-    return (
-      <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
-        Download error: {progress.message}
-      </div>
-    );
-  }
-
-  return null;
-};
-
-interface LocalModelCardProps {
-  model: LocalModelInfo;
-  progress: ModelDownloadProgress | undefined;
-  isBusy: boolean;
-  onDownload: (modelId: LocalModelId) => void;
-  onDelete: (modelId: LocalModelId) => void;
-}
-
-const LocalModelCard = ({
-  model,
-  progress,
-  isBusy,
-  onDownload,
-  onDelete,
-}: LocalModelCardProps) => {
-  const nonCommercial = isNonCommercialLicense(model.license);
-  const disabled = isBusy || isProgressActive(progress);
-
-  return (
-    <div className="space-y-2.5 rounded-lg border border-zinc-800/90 bg-zinc-950/60 p-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-semibold text-zinc-100">
-              {model.name}
-            </span>
-            <Badge variant="default">{model.category.toUpperCase()}</Badge>
-            <Badge variant="default">{model.sizeMb} MB</Badge>
-            <Badge variant={nonCommercial ? "rose" : "sky"}>
-              {nonCommercial ? <ShieldAlert className="h-3 w-3" /> : null}
-              {model.license}
-            </Badge>
-            {model.installed ? (
-              <Badge variant="emerald">
-                <CheckCircle2 className="h-3 w-3" />
-                Installed
-              </Badge>
-            ) : null}
-          </div>
-
-          <p className="text-[11px] leading-relaxed text-zinc-400">
-            {model.description}
-          </p>
-
-          {nonCommercial ? (
-            <p className="text-[11px] text-rose-300/90">
-              Non-commercial license ({model.license}) — personal & research use
-              only. Converted locally on first download.
-            </p>
-          ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {model.installed ? (
-            <Button
-              disabled={disabled}
-              onClick={() => onDelete(model.id)}
-              size="sm"
-              variant="danger"
-            >
-              {disabled ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="h-3.5 w-3.5" />
-              )}
-              Delete
-            </Button>
-          ) : (
-            <Button
-              disabled={disabled}
-              onClick={() => onDownload(model.id)}
-              size="sm"
-              variant="primary"
-            >
-              {disabled ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              Download
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <ModelProgressBanner progress={progress} />
-    </div>
-  );
-};
-
-interface ModelManagerTabProps {
-  models: LocalModelInfo[];
-  downloadProgress: Partial<Record<LocalModelId, ModelDownloadProgress>>;
-  isRefreshing: boolean;
-  onRefresh: () => Promise<void>;
-  onDownload: (modelId: LocalModelId) => Promise<void>;
-  onDelete: (modelId: LocalModelId) => Promise<void>;
-}
-
-const ModelManagerTab = ({
-  models,
-  downloadProgress,
-  isRefreshing,
-  onRefresh,
-  onDownload,
-  onDelete,
-}: ModelManagerTabProps) => {
-  const [busyModels, setBusyModels] = useState<Set<LocalModelId>>(new Set());
-
-  const runModelAction = async (
-    modelId: LocalModelId,
-    action: () => Promise<void>
-  ) => {
-    setBusyModels((prev) => new Set(prev).add(modelId));
-    try {
-      await action();
-    } finally {
-      setBusyModels((prev) => {
-        const next = new Set(prev);
-        next.delete(modelId);
-        return next;
-      });
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      <SettingsSection
-        action={
-          <Button
-            disabled={isRefreshing}
-            onClick={() => {
-              onRefresh();
-            }}
-            size="sm"
-            variant="outline"
-          >
-            <RefreshCw
-              className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")}
-            />
-            Refresh
-          </Button>
-        }
-        description="Download and manage offline neural TTS voices, forced alignment checkpoints, and local ONNX embedding models."
-        title="Local Models"
-      >
-        {models.length === 0 ? (
-          <div className="py-8 text-center text-xs text-zinc-400">
-            No local model definitions loaded. Click Refresh to query the Model
-            Manager.
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {models.map((model) => (
-              <LocalModelCard
-                isBusy={busyModels.has(model.id)}
-                key={model.id}
-                model={model}
-                onDelete={(id) => {
-                  runModelAction(id, () => onDelete(id));
-                }}
-                onDownload={(id) => {
-                  runModelAction(id, () => onDownload(id));
-                }}
-                progress={downloadProgress[model.id]}
-              />
-            ))}
-          </div>
-        )}
-      </SettingsSection>
-    </div>
-  );
-};
-
 interface CanvasAndRagTabProps {
   settings: AppSettings;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
@@ -1531,6 +1402,16 @@ const TabIcon = ({ tabId }: { tabId: SettingsTabId }) => {
   }
 };
 
+const handleOpenStorageDir = async (directory?: string) => {
+  try {
+    await window.desktop.openModelStorageDir(directory);
+  } catch (error) {
+    toast.error(
+      error instanceof Error ? error.message : "Failed to open folder"
+    );
+  }
+};
+
 export const SettingsDialog = () => {
   const open = useWorkspaceStore((s) => s.settingsOpen);
   const setOpen = useWorkspaceStore((s) => s.setSettingsOpen);
@@ -1556,6 +1437,8 @@ export const SettingsDialog = () => {
   const [isDiscovering, setIsDiscovering] = useState(false);
   const [isRefreshingModels, setIsRefreshingModels] = useState(false);
   const [isClearingCache, setIsClearingCache] = useState(false);
+  const [isChangingStorage, setIsChangingStorage] = useState(false);
+  const [storageInfo, setStorageInfo] = useState<ModelStorageInfo | null>(null);
 
   // Sync fresh statuses when opening Settings
   useEffect(() => {
@@ -1564,17 +1447,19 @@ export const SettingsDialog = () => {
     }
     const hydrate = async () => {
       try {
-        const [statuses, models] = await Promise.all([
+        const [statuses, models, storage] = await Promise.all([
           window.desktop.getSecretStatuses(),
           window.desktop.listLocalModels(),
+          window.desktop.getModelStorageInfo(),
         ]);
         setSecretStatuses(statuses);
         setLocalModels(models);
+        setStorageInfo(storage);
       } catch {
         // Keep existing cached store values
       }
     };
-    hydrate();
+    void hydrate();
   }, [open, setSecretStatuses, setLocalModels]);
 
   const handleUpdateSettings = async (partial: Partial<AppSettings>) => {
@@ -1657,8 +1542,12 @@ export const SettingsDialog = () => {
   const handleRefreshModels = async () => {
     setIsRefreshingModels(true);
     try {
-      const models = await window.desktop.listLocalModels();
+      const [models, storage] = await Promise.all([
+        window.desktop.listLocalModels(),
+        window.desktop.getModelStorageInfo(),
+      ]);
       setLocalModels(models);
+      setStorageInfo(storage);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to list local models";
@@ -1671,12 +1560,14 @@ export const SettingsDialog = () => {
   const handleDownloadModel = async (modelId: LocalModelId) => {
     try {
       await window.desktop.downloadLocalModel(modelId);
-      const [models, refreshedVoices] = await Promise.all([
+      const [models, refreshedVoices, storage] = await Promise.all([
         window.desktop.listLocalModels(),
         window.desktop.listVoices(),
+        window.desktop.getModelStorageInfo(),
       ]);
       setLocalModels(models);
       setVoices(refreshedVoices);
+      setStorageInfo(storage);
       toast.success(`Model ${modelId} installed`);
     } catch (error) {
       const message =
@@ -1690,12 +1581,14 @@ export const SettingsDialog = () => {
   const handleDeleteModel = async (modelId: LocalModelId) => {
     try {
       await window.desktop.deleteLocalModel(modelId);
-      const [models, refreshedVoices] = await Promise.all([
+      const [models, refreshedVoices, storage] = await Promise.all([
         window.desktop.listLocalModels(),
         window.desktop.listVoices(),
+        window.desktop.getModelStorageInfo(),
       ]);
       setLocalModels(models);
       setVoices(refreshedVoices);
+      setStorageInfo(storage);
       toast.success(`Removed local model ${modelId}`);
     } catch (error) {
       const message =
@@ -1704,9 +1597,57 @@ export const SettingsDialog = () => {
     }
   };
 
+  const handleChangeStorageDir = async (moveExisting: boolean) => {
+    const picked = await window.desktop.pickModelStorageDir();
+    if (!picked) {
+      return;
+    }
+    setIsChangingStorage(true);
+    try {
+      const result = await window.desktop.setModelStorageDir({
+        directory: picked,
+        moveExisting,
+      });
+      setSettings(result.settings);
+      setLocalModels(result.models);
+      setStorageInfo(result.storage);
+      toast.success(`Model storage updated to ${result.storage.modelsDir}`);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to change model storage location";
+      toast.error(message);
+    } finally {
+      setIsChangingStorage(false);
+    }
+  };
+
+  const handleResetStorageDir = async (moveExisting: boolean) => {
+    setIsChangingStorage(true);
+    try {
+      const result = await window.desktop.setModelStorageDir({
+        directory: null,
+        moveExisting,
+      });
+      setSettings(result.settings);
+      setLocalModels(result.models);
+      setStorageInfo(result.storage);
+      toast.success("Model storage reset to default location");
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to reset model storage location";
+      toast.error(message);
+    } finally {
+      setIsChangingStorage(false);
+    }
+  };
+
   return (
     <ModalDialog
-      description="Configure AI providers, encrypted API keys, synchronized TTS speech, local models, and workspace preferences."
+      description="Configure AI providers, encrypted API keys, synchronized TTS speech, model registry & storage locations, and workspace preferences."
       maxWidthClassName="max-w-4xl"
       onOpenChange={setOpen}
       open={open}
@@ -1738,6 +1679,7 @@ export const SettingsDialog = () => {
             <AiAndKeysTab
               discoveredModels={discoveredLocalModels}
               isDiscovering={isDiscovering}
+              localModels={localModels}
               onDeleteKey={handleDeleteKey}
               onDiscoverLocal={handleDiscoverLocal}
               onSaveKey={handleSaveKey}
@@ -1758,13 +1700,25 @@ export const SettingsDialog = () => {
           ) : null}
 
           {activeTab === "models" ? (
-            <ModelManagerTab
+            <ModelRegistryTab
+              discoveredLocalModels={discoveredLocalModels}
               downloadProgress={downloadProgress}
+              isChangingStorage={isChangingStorage}
+              isDiscovering={isDiscovering}
               isRefreshing={isRefreshingModels}
               models={localModels}
+              onChangeStorageDir={handleChangeStorageDir}
               onDelete={handleDeleteModel}
+              onDiscoverLocal={handleDiscoverLocal}
               onDownload={handleDownloadModel}
+              onOpenStorageDir={handleOpenStorageDir}
               onRefresh={handleRefreshModels}
+              onResetStorageDir={handleResetStorageDir}
+              onUpdateSettings={handleUpdateSettings}
+              secretStatuses={secretStatuses}
+              settings={settings}
+              storageInfo={storageInfo}
+              voices={voices}
             />
           ) : null}
 

@@ -39,6 +39,13 @@ export interface IngestPdfOptions {
   dictionary?: PronunciationEntry[];
   filePath: string;
   /**
+   * Controls whether Docling ML layout detection runs synchronously during
+   * `ingestPdfFile` (`"blocking"`, default) or is skipped so the caller can
+   * return the PDF immediately and refine reading order in the background
+   * via `refinePdfWithDocling` (`"skip"`).
+   */
+  layoutMode?: "blocking" | "skip";
+  /**
    * Directory the Docling layout model lives in (`<layoutModelsDir>/layout/`).
    * When omitted, or when the model is missing and cannot be fetched, ingestion
    * falls back to the geometric reading order.
@@ -47,6 +54,14 @@ export interface IngestPdfOptions {
   ocrProvider?: OcrProvider;
   onProgress?: (event: IngestionProgressEvent) => void;
   renderPageForOcr?: (pageNumber: number) => Promise<Uint8Array>;
+}
+
+export interface FastIngestionResult {
+  document: ParsedDocument;
+  /** True when at least one page lacks a native PDF structure tree and can benefit from Docling. */
+  needsLayoutRefinement: boolean;
+  pdfOutline: OutlineItem[];
+  rawPages: RawPageInput[];
 }
 
 interface PdfOutlineNodeLike {
@@ -484,12 +499,43 @@ export type LayoutOrderOutcome =
   | { reason: string; status: "fallback" }
   | { itemCount: number; status: "reordered" };
 
-interface DoclingConvertModule {
+interface DoclingPipelineLike {
   convertFileAsync: (
     filePath: string,
-    options: { noOcr: boolean; to: string }
+    options: { to: string }
   ) => Promise<{ content: string; status: string }>;
 }
+
+interface DoclingConvertModule {
+  Pipeline?: new (options: {
+    noOcr: boolean;
+    noTableFormer: boolean;
+  }) => DoclingPipelineLike;
+  convertFileAsync: (
+    filePath: string,
+    options: { noOcr: boolean; noTableFormer?: boolean; to: string }
+  ) => Promise<{ content: string; status: string }>;
+}
+
+let warmDoclingPipeline: {
+  modelsHome: string;
+  pipeline: DoclingPipelineLike;
+} | null = null;
+
+/**
+ * Drops the cached warm `docling.rs` Pipeline instance (call if the model
+ * storage directory changes at runtime).
+ */
+export const resetDoclingPipeline = (): void => {
+  warmDoclingPipeline = null;
+};
+
+const pagesNeedDoclingOrder = (rawPages: readonly RawPageInput[]): boolean =>
+  rawPages.some(
+    (page) =>
+      page.fragments.length > 0 &&
+      !page.fragments.some((fragment) => fragment.structOrder !== undefined)
+  );
 
 /**
  * Reads the PDF with Docling's layout model and returns `rawPages` in that
@@ -499,18 +545,33 @@ interface DoclingConvertModule {
  * the environment once, so the two variables below have to be in place first.
  * They point at a models directory of the app's choosing, which keeps the
  * lookup independent of the process's working directory.
+ *
+ * Uses a warm `Pipeline` with `noOcr: true` and `noTableFormer: true` so only
+ * the lightweight RT-DETR layout pass runs and ONNX weights stay resident
+ * across opens.
  */
 const applyDoclingReadingOrder = async (
   filePath: string,
   rawPages: RawPageInput[],
   layoutModelsDir: string | undefined,
-  onProgress?: (event: IngestionProgressEvent) => void
+  onProgress?: (event: IngestionProgressEvent) => void,
+  documentHash = ""
 ): Promise<{ orderedPages: RawPageInput[]; outcome: LayoutOrderOutcome }> => {
   if (!layoutModelsDir) {
     return {
       orderedPages: rawPages,
       outcome: {
         reason: "No layout models directory given",
+        status: "fallback",
+      },
+    };
+  }
+
+  if (!pagesNeedDoclingOrder(rawPages)) {
+    return {
+      orderedPages: rawPages,
+      outcome: {
+        reason: "All pages already have a native PDF structure tree",
         status: "fallback",
       },
     };
@@ -523,8 +584,8 @@ const applyDoclingReadingOrder = async (
     process.env.DOCLING_RS_MODELS_DIR = path.join(modelsHome, ".models");
 
     onProgress?.({
-      documentHash: "",
-      message: "Detecting reading order with the layout model",
+      documentHash,
+      message: "Refining reading order with layout model",
       stage: "layout_analysis",
     });
 
@@ -534,10 +595,28 @@ const applyDoclingReadingOrder = async (
       /* @vite-ignore */
       "docling.rs"
     )) as DoclingConvertModule;
-    const result = await docling.convertFileAsync(filePath, {
-      noOcr: true,
-      to: "json",
-    });
+
+    let result: { content: string; status: string };
+    if (typeof docling.Pipeline === "function") {
+      if (warmDoclingPipeline?.modelsHome !== modelsHome) {
+        warmDoclingPipeline = {
+          modelsHome,
+          pipeline: new docling.Pipeline({
+            noOcr: true,
+            noTableFormer: true,
+          }),
+        };
+      }
+      result = await warmDoclingPipeline.pipeline.convertFileAsync(filePath, {
+        to: "json",
+      });
+    } else {
+      result = await docling.convertFileAsync(filePath, {
+        noOcr: true,
+        noTableFormer: true,
+        to: "json",
+      });
+    }
 
     if (result.status !== "success") {
       return {
@@ -569,14 +648,75 @@ const applyDoclingReadingOrder = async (
   }
 };
 
+const assembleParsedDocument = (params: {
+  author?: string;
+  defaultFileTitle: string;
+  dictionary?: PronunciationEntry[];
+  documentHash: string;
+  fileName: string;
+  filePath: string;
+  metaTitle: string;
+  needsOcrByPage: ReadonlyMap<number, boolean>;
+  ocrCompletedByPage: ReadonlyMap<number, boolean>;
+  orderedPages: RawPageInput[];
+  pageCount: number;
+  pdfOutline: OutlineItem[];
+}): ParsedDocument => {
+  const layout = analyzeDocumentLayout(
+    params.orderedPages,
+    params.pdfOutline,
+    params.dictionary
+  );
+  const pages: PageRecord[] = layout.pages.map((p) => ({
+    ...p,
+    needsOcr: params.needsOcrByPage.get(p.pageNumber) ?? false,
+    ocrCompleted: params.ocrCompletedByPage.get(p.pageNumber) ?? p.ocrCompleted,
+  }));
+
+  const titleBlock = layout.blocks.find((b) => b.type === "title");
+  const finalTitle =
+    params.metaTitle === params.defaultFileTitle &&
+    titleBlock &&
+    titleBlock.text.length >= 4
+      ? titleBlock.text
+      : params.metaTitle;
+
+  const chunks = buildDocumentChunks(
+    layout.blocks,
+    layout.sentences,
+    layout.sections
+  );
+
+  const now = Date.now();
+  return {
+    blocks: layout.blocks,
+    chunks,
+    metadata: {
+      author: params.author,
+      createdAt: now,
+      documentHash: params.documentHash,
+      fileName: params.fileName,
+      filePath: params.filePath,
+      lastOpenedAt: now,
+      pageCount: params.pageCount,
+      title: finalTitle,
+    },
+    outline: layout.outline,
+    pages,
+    sections: layout.sections,
+    sentences: layout.sentences,
+  };
+};
+
 /**
- * Ingests a PDF file from disk using `pdfjs-dist` legacy Node build, running
- * per-page extraction, optional OCR for scanned/garbled pages, §4.2 layout
- * analysis, speech normalization, and section-aware RAG chunking.
+ * Fast-path PDF ingestion: extracts native text, structure tree, outline, and
+ * geometric XY-cut reading order immediately without blocking on the ML layout
+ * model. Returns `rawPages` and `pdfOutline` so the caller can optionally
+ * refine reading order in the background with `refineDocumentWithDocling`.
  */
-export const ingestPdfFile = async (
+export const ingestPdfFast = async (
   options: IngestPdfOptions
-): Promise<ParsedDocument> => {
+): Promise<FastIngestionResult> => {
   const { dictionary, filePath, onProgress } = options;
   const fileName = path.basename(filePath);
 
@@ -635,77 +775,144 @@ export const ingestPdfFile = async (
 
     onProgress?.({
       documentHash,
-      message: "Running layout analysis, reading-order detection, and chunking",
+      message: "Analyzing document layout and chunking",
       stage: "layout_analysis",
       totalPages: pageCount,
     });
 
-    const { orderedPages, outcome: layoutOrder } =
-      await applyDoclingReadingOrder(
-        filePath,
-        rawPages,
-        options.layoutModelsDir,
-        onProgress
-      );
+    const parsed = assembleParsedDocument({
+      author: meta.author,
+      defaultFileTitle,
+      dictionary,
+      documentHash,
+      fileName,
+      filePath,
+      metaTitle: meta.title,
+      needsOcrByPage,
+      ocrCompletedByPage,
+      orderedPages: rawPages,
+      pageCount,
+      pdfOutline,
+    });
 
-    const layout = analyzeDocumentLayout(orderedPages, pdfOutline, dictionary);
-    const pages: PageRecord[] = layout.pages.map((p) => ({
-      ...p,
-      needsOcr: needsOcrByPage.get(p.pageNumber) ?? false,
-      ocrCompleted: ocrCompletedByPage.get(p.pageNumber) ?? p.ocrCompleted,
-    }));
-
-    const titleBlock = layout.blocks.find((b) => b.type === "title");
-    const finalTitle =
-      meta.title === defaultFileTitle &&
-      titleBlock &&
-      titleBlock.text.length >= 4
-        ? titleBlock.text
-        : meta.title;
-
-    const chunks = buildDocumentChunks(
-      layout.blocks,
-      layout.sentences,
-      layout.sections
-    );
-
-    const now = Date.now();
-    const parsed: ParsedDocument = {
-      blocks: layout.blocks,
-      chunks,
-      metadata: {
-        author: meta.author,
-        createdAt: now,
-        documentHash,
-        fileName,
-        filePath,
-        lastOpenedAt: now,
-        pageCount,
-        title: finalTitle,
-      },
-      outline: layout.outline,
-      pages,
-      sections: layout.sections,
-      sentences: layout.sentences,
-    };
-
-    const readingOrderNote =
-      layoutOrder.status === "reordered"
-        ? `reading order from the layout model (${layoutOrder.itemCount} regions)`
-        : `geometric reading order (${layoutOrder.reason})`;
+    const needsLayoutRefinement = pagesNeedDoclingOrder(rawPages);
 
     onProgress?.({
       currentPage: pageCount,
       documentHash,
-      message: `Indexed ${pageCount} pages (${layout.sentences.length} sentences, ${chunks.length} chunks), ${readingOrderNote}`,
+      message: `Indexed ${pageCount} pages (${parsed.sentences.length} sentences, ${parsed.chunks.length} chunks)`,
       stage: "complete",
       totalPages: pageCount,
     });
 
-    return parsed;
+    return {
+      document: parsed,
+      needsLayoutRefinement,
+      pdfOutline,
+      rawPages,
+    };
   } finally {
     await loadingTask.destroy();
   }
+};
+
+/**
+ * Refines an already-opened fast-path `ParsedDocument` using Docling's ML
+ * layout reading order in the background. Returns the updated `ParsedDocument`
+ * when Docling reordered pages, or `null` when it fell back / was unneeded.
+ */
+export const refineDocumentWithDocling = async (params: {
+  dictionary?: PronunciationEntry[];
+  existing: ParsedDocument;
+  filePath: string;
+  layoutModelsDir?: string;
+  onProgress?: (event: IngestionProgressEvent) => void;
+  pdfOutline: OutlineItem[];
+  rawPages: RawPageInput[];
+}): Promise<{
+  document: ParsedDocument;
+  outcome: LayoutOrderOutcome;
+} | null> => {
+  const { orderedPages, outcome } = await applyDoclingReadingOrder(
+    params.filePath,
+    params.rawPages,
+    params.layoutModelsDir,
+    params.onProgress,
+    params.existing.metadata.documentHash
+  );
+
+  if (outcome.status !== "reordered") {
+    return null;
+  }
+
+  const needsOcrByPage = new Map<number, boolean>();
+  const ocrCompletedByPage = new Map<number, boolean>();
+  for (const page of params.existing.pages) {
+    needsOcrByPage.set(page.pageNumber, page.needsOcr);
+    ocrCompletedByPage.set(page.pageNumber, page.ocrCompleted);
+  }
+
+  const defaultFileTitle = params.existing.metadata.fileName.replace(
+    PDF_EXT_RE,
+    ""
+  );
+  const refined = assembleParsedDocument({
+    author: params.existing.metadata.author,
+    defaultFileTitle,
+    dictionary: params.dictionary,
+    documentHash: params.existing.metadata.documentHash,
+    fileName: params.existing.metadata.fileName,
+    filePath: params.existing.metadata.filePath,
+    metaTitle: params.existing.metadata.title,
+    needsOcrByPage,
+    ocrCompletedByPage,
+    orderedPages,
+    pageCount: params.existing.metadata.pageCount,
+    pdfOutline: params.pdfOutline,
+  });
+
+  return { document: refined, outcome };
+};
+
+/**
+ * Ingests a PDF file from disk using `pdfjs-dist` legacy Node build, running
+ * per-page extraction, optional OCR for scanned/garbled pages, §4.2 layout
+ * analysis, speech normalization, and section-aware RAG chunking.
+ */
+export const ingestPdfFile = async (
+  options: IngestPdfOptions
+): Promise<ParsedDocument> => {
+  const fast = await ingestPdfFast(options);
+  if (
+    options.layoutMode === "skip" ||
+    !options.layoutModelsDir ||
+    !fast.needsLayoutRefinement
+  ) {
+    return fast.document;
+  }
+
+  const refined = await refineDocumentWithDocling({
+    dictionary: options.dictionary,
+    existing: fast.document,
+    filePath: options.filePath,
+    layoutModelsDir: options.layoutModelsDir,
+    onProgress: options.onProgress,
+    pdfOutline: fast.pdfOutline,
+    rawPages: fast.rawPages,
+  });
+
+  if (refined) {
+    options.onProgress?.({
+      currentPage: refined.document.metadata.pageCount,
+      documentHash: refined.document.metadata.documentHash,
+      message: `Indexed ${refined.document.metadata.pageCount} pages (${refined.document.sentences.length} sentences, ${refined.document.chunks.length} chunks), reading order refined`,
+      stage: "complete",
+      totalPages: refined.document.metadata.pageCount,
+    });
+    return refined.document;
+  }
+
+  return fast.document;
 };
 
 const findSectionIdForPage = (

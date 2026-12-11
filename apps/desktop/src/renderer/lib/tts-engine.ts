@@ -300,6 +300,51 @@ export class SyncedTtsEngine {
     this.clearPrefetchCache();
   }
 
+  /**
+   * Replaces the sentence list for the currently loaded document (for example
+   * after background layout refinement finishes) without interrupting active
+   * playback.
+   */
+  refreshDocumentSentences(
+    documentHash: string,
+    sentences: SentenceSpan[]
+  ): void {
+    if (this.documentHash !== documentHash) {
+      return;
+    }
+    const activeText =
+      this.currentIndex >= 0
+        ? this.sentences[this.currentIndex]?.rawText
+        : undefined;
+    const activePage =
+      this.currentIndex >= 0
+        ? this.sentences[this.currentIndex]?.pageNumber
+        : undefined;
+
+    this.sentences = sentences;
+    this.sentenceIndexById.clear();
+    for (let i = 0; i < sentences.length; i += 1) {
+      const sentence = sentences[i];
+      if (sentence) {
+        this.sentenceIndexById.set(sentence.id, i);
+      }
+    }
+
+    if (activeText && activePage !== undefined) {
+      const matchedIdx = sentences.findIndex(
+        (s) => s.pageNumber === activePage && s.rawText === activeText
+      );
+      if (matchedIdx !== -1) {
+        this.currentIndex = matchedIdx;
+        const matched = sentences[matchedIdx];
+        if (matched && this.state.activeSentenceId !== matched.id) {
+          this.emitState({ activeSentenceId: matched.id });
+        }
+      }
+    }
+    this.clearPrefetchCache();
+  }
+
   updateSkipRules(rules: SkipRules): void {
     this.skipRules = { ...rules };
   }

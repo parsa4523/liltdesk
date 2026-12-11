@@ -5,7 +5,10 @@ import { IPC_CHANNELS } from "./shared/ipc";
 import type { AgentUiCommand, DesktopApi } from "./shared/ipc";
 import type { AiStreamEvent, RagIndexStatus } from "./shared/types/ai";
 import type { CanvasSyncEvent } from "./shared/types/canvas";
-import type { IngestionProgressEvent } from "./shared/types/document";
+import type {
+  IngestionProgressEvent,
+  ParsedDocument,
+} from "./shared/types/document";
 import type { LiveRangeEvent, ModelDownloadProgress } from "./shared/types/tts";
 
 const subscribe = <T>(
@@ -53,6 +56,8 @@ const api: DesktopApi = {
   getAppInfo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_INFO),
   getDocumentSkipRules: (documentHash) =>
     ipcRenderer.invoke(IPC_CHANNELS.DOC_GET_SKIP_RULES, { documentHash }),
+  getModelStorageInfo: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODELS_GET_STORAGE_INFO),
   getRagStatus: (documentHash) =>
     ipcRenderer.invoke(IPC_CHANNELS.AI_RAG_STATUS, { documentHash }),
   getSecretStatuses: () => ipcRenderer.invoke(IPC_CHANNELS.SECRETS_STATUS),
@@ -83,6 +88,8 @@ const api: DesktopApi = {
     subscribe<AiStreamEvent>(IPC_CHANNELS.EVT_AI_STREAM, handler),
   onCanvasSync: (handler) =>
     subscribe<CanvasSyncEvent>(IPC_CHANNELS.EVT_CANVAS_SYNC, handler),
+  onDocumentUpdated: (handler) =>
+    subscribe<ParsedDocument>(IPC_CHANNELS.EVT_DOCUMENT_UPDATED, handler),
   onIngestionProgress: (handler) =>
     subscribe<IngestionProgressEvent>(
       IPC_CHANNELS.EVT_INGESTION_PROGRESS,
@@ -98,6 +105,10 @@ const api: DesktopApi = {
     ipcRenderer.invoke(IPC_CHANNELS.CANVAS_OPEN_DETACHED, { documentHash }),
   openDocument: (filePath) =>
     ipcRenderer.invoke(IPC_CHANNELS.DOC_OPEN, { filePath }),
+  openModelStorageDir: (directory) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODELS_OPEN_STORAGE_DIR, { directory }),
+  pickModelStorageDir: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODELS_PICK_STORAGE_DIR),
   pickPdfFile: () => ipcRenderer.invoke(IPC_CHANNELS.DOC_PICK_FILE),
   readDocumentBytes: (filePath) =>
     ipcRenderer.invoke(IPC_CHANNELS.DOC_READ_BYTES, { filePath }),
@@ -118,6 +129,8 @@ const api: DesktopApi = {
       documentHash,
       rules,
     }),
+  setModelStorageDir: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODELS_SET_STORAGE_DIR, input),
   setRagDisabled: (documentHash, disabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.AI_RAG_SET_DISABLED, {
       disabled,

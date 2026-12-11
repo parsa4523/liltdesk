@@ -28,7 +28,7 @@ import {
   Layers,
   Loader2,
   MessageSquarePlus,
-  PanelLeftClose,
+  PanelRightClose,
   Play,
   Shapes,
   Sparkles,
@@ -50,8 +50,11 @@ import {
 } from "@/components/canvas/canvas-adapter";
 import { MarkdownRenderer } from "@/components/chat/markdown-renderer";
 import { AssistantToolCallFallback } from "@/components/chat/tool-call-cards";
+import { SearchableModelPicker } from "@/components/ui/model-picker";
 import { PromptSuggestions } from "@/components/ui/prompt-suggestions";
 import type { PromptSuggestion } from "@/components/ui/prompt-suggestions";
+import { buildLlmRoleOptions, makeOptionKey } from "@/lib/model-catalog";
+import type { RoleModelOption } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useChatStore } from "@/store/chat-store";
@@ -60,6 +63,7 @@ import { useWorkspaceStore } from "@/store/workspace-store";
 
 import type {
   ChatMessageRecord,
+  LlmProviderType,
   RagIndexStatus,
   ReadingContextSnapshot,
 } from "../../../shared/types/ai";
@@ -665,7 +669,13 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
   const currentPage = useWorkspaceStore((s) => s.currentPage);
   const visiblePages = useWorkspaceStore((s) => s.visiblePages);
   const ragStatus = useWorkspaceStore((s) => s.ragStatus);
-  const chatModel = useWorkspaceStore((s) => s.settings.chatModel);
+  const settings = useWorkspaceStore((s) => s.settings);
+  const setSettings = useWorkspaceStore((s) => s.setSettings);
+  const secretStatuses = useWorkspaceStore((s) => s.secretStatuses);
+  const discoveredLocalModels = useWorkspaceStore(
+    (s) => s.discoveredLocalModels
+  );
+  const { chatModel } = settings;
   const setAiPanelOpen = useWorkspaceStore((s) => s.setAiPanelOpen);
 
   const threads = useChatStore((s) => s.threads);
@@ -836,10 +846,54 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
     viewportEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, isStreaming]);
 
-  const shortModelName = useMemo(() => {
-    const raw = chatModel.modelId.split("/").pop() ?? chatModel.modelId;
-    return raw.length > 26 ? `${raw.slice(0, 24)}…` : raw;
-  }, [chatModel.modelId]);
+  const chatModelOptions = useMemo(
+    () =>
+      buildLlmRoleOptions({
+        activeProfile: chatModel,
+        discoveredLocalModels,
+        role: "chat",
+        secretStatuses,
+      }),
+    [chatModel, discoveredLocalModels, secretStatuses]
+  );
+
+  const handleSelectComposerModel = useCallback(
+    async (option: RoleModelOption): Promise<void> => {
+      const nextChatModel = {
+        ...chatModel,
+        baseUrl: option.baseUrl,
+        modelId: option.modelId,
+        provider: option.providerKey as LlmProviderType,
+        supportsVision: option.supportsVision ?? chatModel.supportsVision,
+      };
+      try {
+        const updated = await window.desktop.updateSettings({
+          chatModel: nextChatModel,
+        });
+        setSettings(updated);
+      } catch {
+        // Keep UI responsive
+      }
+    },
+    [chatModel, setSettings]
+  );
+
+  const handleSelectCustomComposerModel = useCallback(
+    async (customModelId: string): Promise<void> => {
+      try {
+        const updated = await window.desktop.updateSettings({
+          chatModel: {
+            ...chatModel,
+            modelId: customModelId,
+          },
+        });
+        setSettings(updated);
+      } catch {
+        // Keep UI responsive
+      }
+    },
+    [chatModel, setSettings]
+  );
 
   return (
     <aside
@@ -909,7 +963,7 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
             onClick={() => setAiPanelOpen(false)}
             tooltip="Hide AI Companion"
           >
-            <PanelLeftClose className="size-3.5" />
+            <PanelRightClose className="size-3.5" />
           </TooltipIconButton>
         </div>
       </header>
@@ -1010,13 +1064,22 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
 
               <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    className="text-muted-foreground inline-flex max-w-[140px] items-center gap-1.5 truncate rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-medium"
-                    title={`${chatModel.provider} · ${chatModel.modelId}`}
-                  >
-                    <span className="bg-foreground/60 size-1.5 shrink-0 rounded-full" />
-                    <span className="truncate">{shortModelName}</span>
-                  </span>
+                  <SearchableModelPicker
+                    align="start"
+                    allowCustom
+                    ariaLabel="Select chat model"
+                    onSelect={(option) => {
+                      void handleSelectComposerModel(option);
+                    }}
+                    onSelectCustom={(customId) => {
+                      void handleSelectCustomComposerModel(customId);
+                    }}
+                    options={chatModelOptions}
+                    searchPlaceholder="Search chat models…"
+                    side="top"
+                    value={makeOptionKey(chatModel.provider, chatModel.modelId)}
+                    variant="pill"
+                  />
 
                   <RagStatusPill
                     documentHash={documentHash}
