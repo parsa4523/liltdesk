@@ -17,6 +17,8 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "sonner";
 
+import { Segmented } from "@/components/ui/segmented-control";
+
 import type {
   DiscoveredLocalModel,
   EmbeddingProfileConfig,
@@ -156,14 +158,16 @@ const SettingsSection = ({
   action,
   children,
 }: SettingsSectionProps) => (
-  <section className="space-y-3 rounded-xl border border-zinc-800/90 bg-zinc-900/45 p-4">
+  <section className="space-y-3 rounded-2xl bg-white/[0.04] p-4">
     <div className="flex items-start justify-between gap-3">
       <div>
-        <h3 className="text-xs font-semibold tracking-wide text-zinc-100 uppercase">
+        <h3 className="text-foreground/90 text-xs font-semibold tracking-wide uppercase">
           {title}
         </h3>
         {description ? (
-          <p className="mt-0.5 text-[11px] text-zinc-400">{description}</p>
+          <p className="text-muted-foreground mt-0.5 text-[11px]">
+            {description}
+          </p>
         ) : null}
       </div>
       {action}
@@ -187,7 +191,7 @@ const ModelProfileEditor = ({
   profile,
   onChange,
 }: ModelProfileEditorProps) => (
-  <div className="space-y-3 rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-3">
+  <div className="bg-surface-inset space-y-3 rounded-xl p-3.5">
     <div>
       <div className="text-xs font-medium text-zinc-100">{title}</div>
       <div className="text-[11px] text-zinc-400">{subtitle}</div>
@@ -1709,33 +1713,23 @@ export const SettingsDialog = () => {
       title="Settings"
     >
       <div className="flex flex-col">
-        {/* Tab bar */}
-        <div
-          aria-label="Settings sections"
-          className="sticky top-0 z-10 flex items-center gap-1 border-b border-zinc-800/90 bg-zinc-950/95 px-5 py-2.5 backdrop-blur-sm"
-          role="tablist"
-        >
-          {SETTINGS_TABS.map((tab) => {
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                aria-selected={selected}
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
-                  selected
-                    ? "bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/35"
-                    : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-                )}
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                role="tab"
-                type="button"
-              >
-                <TabIcon tabId={tab.id} />
-                {tab.label}
-              </button>
-            );
-          })}
+        {/* TuffUI Segmented Tab bar */}
+        <div className="sticky top-0 z-10 flex items-center border-b border-white/[0.07] bg-[#1a1a1d]/95 px-5 py-3 backdrop-blur-md">
+          <Segmented
+            label="Settings sections"
+            onValueChange={(next) => setActiveTab(next)}
+            options={SETTINGS_TABS.map((tab) => ({
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <TabIcon tabId={tab.id} />
+                  <span>{tab.label}</span>
+                </span>
+              ),
+              value: tab.id,
+            }))}
+            size="sm"
+            value={activeTab}
+          />
         </div>
 
         {/* Tab content */}

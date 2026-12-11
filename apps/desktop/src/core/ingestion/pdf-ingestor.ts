@@ -27,12 +27,23 @@ import type {
 import type { OcrProvider, OcrResult } from "../../shared/types/ocr";
 import type { PronunciationEntry } from "../../shared/types/tts";
 import { buildDocumentChunks, estimateTokenCount } from "./chunker";
+import {
+  listDoclingRegions,
+  orderByDoclingReadingOrder,
+} from "./docling-layout";
 import type { RawPageInput, RawTextFragment } from "./layout-analyzer";
 import { analyzeDocumentLayout, ocrResultToRawPage } from "./layout-analyzer";
+import { ensureLayoutModel } from "./layout-model";
 
 export interface IngestPdfOptions {
   dictionary?: PronunciationEntry[];
   filePath: string;
+  /**
+   * Directory the Docling layout model lives in (`<layoutModelsDir>/layout/`).
+   * When omitted, or when the model is missing and cannot be fetched, ingestion
+   * falls back to the geometric reading order.
+   */
+  layoutModelsDir?: string;
   ocrProvider?: OcrProvider;
   onProgress?: (event: IngestionProgressEvent) => void;
   renderPageForOcr?: (pageNumber: number) => Promise<Uint8Array>;
@@ -469,6 +480,95 @@ const processSinglePdfPage = async (
   };
 };
 
+export type LayoutOrderOutcome =
+  | { reason: string; status: "fallback" }
+  | { itemCount: number; status: "reordered" };
+
+interface DoclingConvertModule {
+  convertFileAsync: (
+    filePath: string,
+    options: { noOcr: boolean; to: string }
+  ) => Promise<{ content: string; status: string }>;
+}
+
+/**
+ * Reads the PDF with Docling's layout model and returns `rawPages` in that
+ * reading order.
+ *
+ * `docling.rs` must not be imported before this runs: its native loader reads
+ * the environment once, so the two variables below have to be in place first.
+ * They point at a models directory of the app's choosing, which keeps the
+ * lookup independent of the process's working directory.
+ */
+const applyDoclingReadingOrder = async (
+  filePath: string,
+  rawPages: RawPageInput[],
+  layoutModelsDir: string | undefined,
+  onProgress?: (event: IngestionProgressEvent) => void
+): Promise<{ orderedPages: RawPageInput[]; outcome: LayoutOrderOutcome }> => {
+  if (!layoutModelsDir) {
+    return {
+      orderedPages: rawPages,
+      outcome: {
+        reason: "No layout models directory given",
+        status: "fallback",
+      },
+    };
+  }
+
+  try {
+    // Downloads on first use, and verifies the digest of what is already there.
+    const modelsHome = await ensureLayoutModel(layoutModelsDir);
+    process.env.DOCLING_RS_HOME = modelsHome;
+    process.env.DOCLING_RS_MODELS_DIR = path.join(modelsHome, ".models");
+
+    onProgress?.({
+      documentHash: "",
+      message: "Detecting reading order with the layout model",
+      stage: "layout_analysis",
+    });
+
+    // Loaded only after the variables above are set.
+    const docling = (await import(
+      /* webpackIgnore: true */
+      /* @vite-ignore */
+      "docling.rs"
+    )) as DoclingConvertModule;
+    const result = await docling.convertFileAsync(filePath, {
+      noOcr: true,
+      to: "json",
+    });
+
+    if (result.status !== "success") {
+      return {
+        orderedPages: rawPages,
+        outcome: {
+          reason: `Layout model returned status "${result.status}"`,
+          status: "fallback",
+        },
+      };
+    }
+
+    const regions = listDoclingRegions(
+      JSON.parse(result.content) as Record<string, unknown>
+    );
+    return {
+      orderedPages: orderByDoclingReadingOrder(rawPages, regions),
+      outcome: { itemCount: regions.length, status: "reordered" },
+    };
+  } catch (error) {
+    const reason =
+      error instanceof Error ? error.message : "Unknown layout model error";
+    return {
+      orderedPages: rawPages,
+      outcome: {
+        reason: `Layout model unavailable: ${reason}`,
+        status: "fallback",
+      },
+    };
+  }
+};
+
 /**
  * Ingests a PDF file from disk using `pdfjs-dist` legacy Node build, running
  * per-page extraction, optional OCR for scanned/garbled pages, §4.2 layout
@@ -540,7 +640,15 @@ export const ingestPdfFile = async (
       totalPages: pageCount,
     });
 
-    const layout = analyzeDocumentLayout(rawPages, pdfOutline, dictionary);
+    const { orderedPages, outcome: layoutOrder } =
+      await applyDoclingReadingOrder(
+        filePath,
+        rawPages,
+        options.layoutModelsDir,
+        onProgress
+      );
+
+    const layout = analyzeDocumentLayout(orderedPages, pdfOutline, dictionary);
     const pages: PageRecord[] = layout.pages.map((p) => ({
       ...p,
       needsOcr: needsOcrByPage.get(p.pageNumber) ?? false,
@@ -581,10 +689,15 @@ export const ingestPdfFile = async (
       sentences: layout.sentences,
     };
 
+    const readingOrderNote =
+      layoutOrder.status === "reordered"
+        ? `reading order from the layout model (${layoutOrder.itemCount} regions)`
+        : `geometric reading order (${layoutOrder.reason})`;
+
     onProgress?.({
       currentPage: pageCount,
       documentHash,
-      message: `Indexed ${pageCount} pages (${layout.sentences.length} sentences, ${chunks.length} chunks)`,
+      message: `Indexed ${pageCount} pages (${layout.sentences.length} sentences, ${chunks.length} chunks), ${readingOrderNote}`,
       stage: "complete",
       totalPages: pageCount,
     });

@@ -580,12 +580,17 @@ const findEmptyGutterCandidates = (narrow: VisualLine[]): GutterCandidate[] => {
   const minBin = Math.floor(0.22 * bins);
   const maxBin = Math.ceil(0.78 * bins);
   const minGutterWidthBins = 4;
+  // A real gutter can be crossed by a handful of outliers (a wide table header,
+  // a stray page number). Requiring every bin to be perfectly empty lets one
+  // such line hide the whole gutter, after which both columns get read
+  // line-by-line as a single stream. Ignore a small fraction of crossings.
+  const maxGutterCrossings = Math.max(2, Math.ceil(narrow.length * 0.04));
 
   const candidates: GutterCandidate[] = [];
   let gStart = -1;
 
   for (let b = minBin; b <= maxBin; b += 1) {
-    const isEmpty = (counts[b] ?? 0) === 0;
+    const isEmpty = (counts[b] ?? 0) <= maxGutterCrossings;
     if (isEmpty && gStart === -1) {
       gStart = b;
     } else if (!isEmpty && gStart !== -1) {

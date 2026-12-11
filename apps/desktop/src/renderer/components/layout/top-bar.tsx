@@ -1,14 +1,11 @@
 import {
-  Download,
   FolderOpen,
+  Headphones,
   Loader2,
   Minus,
-  PanelLeft,
   Plus,
   Search,
-  Settings,
   Shapes,
-  Sparkles,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
@@ -17,8 +14,8 @@ import type { RagIndexStatus } from "../../../shared/types/ai";
 import type { IngestionProgressEvent } from "../../../shared/types/document";
 import { cn } from "../../lib/cn";
 import { useCanvasStore } from "../../store/canvas-store";
+import { useTtsStore } from "../../store/tts-store";
 import { useWorkspaceStore } from "../../store/workspace-store";
-import { Badge, Button } from "../ui/primitives";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
@@ -34,7 +31,7 @@ interface StatusPillProps {
   ragStatus: RagIndexStatus | null;
 }
 
-const DocumentStatusPill = ({
+const DocumentStatusIndicator = ({
   ingestionProgress,
   ragStatus,
 }: StatusPillProps) => {
@@ -48,13 +45,13 @@ const DocumentStatusPill = ({
         ? ` ${ingestionProgress.currentPage}/${ingestionProgress.totalPages}`
         : "";
     return (
-      <Badge className="shrink-0" variant="amber">
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-orange-500/12 px-2.5 py-0.5 text-[11px] font-medium text-orange-700">
         <Loader2 className="h-3 w-3 animate-spin" />
         <span className="max-w-36 truncate">
           {ingestionProgress.message}
           {pageSuffix}
         </span>
-      </Badge>
+      </span>
     );
   }
 
@@ -62,23 +59,23 @@ const DocumentStatusPill = ({
     const progressText =
       ragStatus.totalChunks > 0
         ? `Indexing ${ragStatus.indexedChunks}/${ragStatus.totalChunks}`
-        : "Indexing RAG…";
+        : "Indexing…";
     return (
-      <Badge className="shrink-0" variant="sky">
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-sky-500/12 px-2.5 py-0.5 text-[11px] font-medium text-sky-700">
         <Loader2 className="h-3 w-3 animate-spin" />
         <span>{progressText}</span>
-      </Badge>
+      </span>
     );
   }
 
   if (ragStatus?.state === "ready" && ragStatus.indexedChunks > 0) {
     return (
       <span
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300"
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-700"
         title={`RAG index ready (${ragStatus.indexedChunks} chunks)`}
       >
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-        RAG
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+        Indexed
       </span>
     );
   }
@@ -93,23 +90,20 @@ export const TopBar = ({ onOpenPdf }: TopBarProps) => {
   const ragStatus = useWorkspaceStore((s) => s.ragStatus);
   const currentPage = useWorkspaceStore((s) => s.currentPage);
   const zoom = useWorkspaceStore((s) => s.zoom);
-  const tocOpen = useWorkspaceStore((s) => s.tocOpen);
-  const aiPanelOpen = useWorkspaceStore((s) => s.aiPanelOpen);
   const settings = useWorkspaceStore((s) => s.settings);
-  const toggleToc = useWorkspaceStore((s) => s.toggleToc);
-  const toggleAiPanel = useWorkspaceStore((s) => s.toggleAiPanel);
   const setZoom = useWorkspaceStore((s) => s.setZoom);
   const setCommandPaletteOpen = useWorkspaceStore(
     (s) => s.setCommandPaletteOpen
   );
-  const setExportDialogOpen = useWorkspaceStore((s) => s.setExportDialogOpen);
-  const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const navigateToLocation = useWorkspaceStore((s) => s.navigateToLocation);
 
   const canvasState = useCanvasStore((s) => s.canvasState);
   const canvasOpen = useCanvasStore((s) => s.isOpen);
   const updatedByAi = useCanvasStore((s) => s.updatedByAi);
   const toggleCanvas = useCanvasStore((s) => s.toggleCanvas);
+
+  const listenMode = useTtsStore((s) => s.playback.listenMode);
+  const setListenMode = useTtsStore((s) => s.setListenMode);
 
   const [pageDraft, setPageDraft] = useState(String(currentPage));
   const [isEditingPage, setIsEditingPage] = useState(false);
@@ -160,216 +154,164 @@ export const TopBar = ({ onOpenPdf }: TopBarProps) => {
     commitPageJump();
   };
 
-  const handleCanvasClick = () => {
-    toggleCanvas(settings.canvas.preferredRevealMode);
-  };
-
   const zoomPercent = Math.round(zoom * 100);
-  const isMac =
-    typeof navigator !== "undefined" &&
-    navigator.userAgent.toLowerCase().includes("mac");
+  let canvasButtonTone =
+    "bg-zinc-900/[0.07] text-zinc-800 hover:bg-zinc-900 hover:text-white";
+  if (updatedByAi) {
+    canvasButtonTone = "bg-warm text-white shadow-sm";
+  } else if (canvasOpen) {
+    canvasButtonTone = "bg-zinc-900 text-white shadow-xs";
+  }
 
   return (
-    <header
-      className={cn(
-        "flex h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-800/90 bg-zinc-950/95 pr-2.5 text-zinc-100 select-none [app-region:drag]",
-        isMac ? "pl-20" : "pl-2.5"
-      )}
-    >
-      {/* Left: Open PDF, TOC, Document Title & Status */}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 [app-region:no-drag]">
-        <Button
-          aria-label="Open PDF"
-          disabled={isOpeningDocument}
-          onClick={onOpenPdf}
-          size="sm"
-          title="Open PDF (⌘O)"
-          variant="outline"
-        >
-          {isOpeningDocument ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
-          ) : (
-            <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
-          )}
-          <span className="hidden sm:inline">Open PDF</span>
-        </Button>
-
-        <Button
-          aria-label="Toggle table of contents"
-          aria-pressed={tocOpen}
-          className={cn(
-            tocOpen &&
-              "border-amber-400/40 bg-amber-400/12 text-amber-300 hover:bg-amber-400/20"
-          )}
-          disabled={!document}
-          onClick={toggleToc}
-          size="sm"
-          title="Table of Contents"
-          variant="ghost"
-        >
-          <PanelLeft className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">TOC</span>
-        </Button>
-
+    <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-black/[0.07] bg-white/95 px-4 text-zinc-900 select-none [app-region:drag]">
+      {/* Left: Document Title & Live Index Status */}
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 [app-region:no-drag]">
         {document ? (
-          <div className="ml-1 flex min-w-0 items-center gap-2 border-l border-zinc-800/90 pl-2.5">
+          <>
             <span
-              className="truncate text-xs font-medium text-zinc-200"
+              className="truncate text-[13px] font-semibold tracking-tight text-zinc-900"
               title={document.metadata.title}
             >
               {document.metadata.title}
             </span>
-            <DocumentStatusPill
+            <DocumentStatusIndicator
               ingestionProgress={ingestionProgress}
               ragStatus={ragStatus}
             />
-          </div>
+          </>
         ) : (
-          <span className="ml-1 hidden truncate border-l border-zinc-800/90 pl-2.5 text-xs text-zinc-500 lg:inline">
-            AI-Native PDF Study Workspace
-          </span>
+          <button
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-zinc-900/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-900/[0.09] hover:text-zinc-950 disabled:opacity-50"
+            disabled={isOpeningDocument}
+            onClick={onOpenPdf}
+            type="button"
+          >
+            {isOpeningDocument ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <FolderOpen className="size-3.5 text-zinc-500" />
+            )}
+            <span>Open PDF</span>
+          </button>
         )}
       </div>
 
-      {/* Center: Page Jump & Zoom Controls */}
-      <div className="flex shrink-0 items-center gap-1.5 [app-region:no-drag]">
-        <form
-          className="flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5"
-          onSubmit={handlePageSubmit}
-        >
-          <span className="text-[11px] text-zinc-400">Page</span>
-          <input
-            aria-label="Jump to page"
-            className="w-9 rounded bg-transparent px-1 text-center font-mono text-xs font-medium text-zinc-100 focus:bg-zinc-800 focus:ring-1 focus:ring-amber-400/60 focus:outline-none disabled:opacity-40"
-            disabled={!document}
-            inputMode="numeric"
-            onBlur={commitPageJump}
-            onChange={(event) => setPageDraft(event.target.value)}
-            onFocus={(event) => {
-              setIsEditingPage(true);
-              event.currentTarget.select();
-            }}
-            type="text"
-            value={document ? pageDraft : "—"}
-          />
-          <span className="font-mono text-[11px] text-zinc-500">
-            / {document ? totalPages : "—"}
-          </span>
-        </form>
-
-        <div className="flex items-center rounded-md border border-zinc-800 bg-zinc-900/80 p-0.5">
-          <Button
-            aria-label="Zoom out"
-            className="h-6 w-6"
-            disabled={!document || zoom <= MIN_ZOOM}
-            onClick={() => setZoom(Math.round((zoom - ZOOM_STEP) * 100) / 100)}
-            size="icon"
-            title="Zoom out"
-            variant="ghost"
+      {/* Center: Tactile Paper-Chrome Page & Zoom Controls */}
+      {document ? (
+        <div className="flex shrink-0 items-center gap-2 [app-region:no-drag]">
+          <form
+            className="flex h-7.5 items-center gap-1 rounded-full bg-zinc-900/[0.045] px-2.5 text-xs"
+            onSubmit={handlePageSubmit}
           >
-            <Minus className="h-3 w-3" />
-          </Button>
+            <input
+              aria-label="Jump to page"
+              className="w-8 rounded bg-transparent text-center font-mono text-xs font-medium text-zinc-900 focus:bg-white focus:ring-1 focus:ring-zinc-300 focus:outline-none"
+              inputMode="numeric"
+              onBlur={commitPageJump}
+              onChange={(event) => setPageDraft(event.target.value)}
+              onFocus={(event) => {
+                setIsEditingPage(true);
+                event.currentTarget.select();
+              }}
+              type="text"
+              value={pageDraft}
+            />
+            <span className="font-mono text-[11px] text-zinc-400">
+              / {totalPages}
+            </span>
+          </form>
+
+          <div className="flex h-7.5 items-center rounded-full bg-zinc-900/[0.045] p-0.5">
+            <button
+              aria-label="Zoom out"
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-white hover:text-zinc-950 disabled:pointer-events-none disabled:opacity-35"
+              disabled={zoom <= MIN_ZOOM}
+              onClick={() =>
+                setZoom(Math.round((zoom - ZOOM_STEP) * 100) / 100)
+              }
+              title="Zoom out"
+              type="button"
+            >
+              <Minus className="size-3" />
+            </button>
+            <button
+              aria-label="Reset zoom"
+              className="min-w-11 cursor-pointer rounded-full px-1.5 py-0.5 font-mono text-[11px] font-medium text-zinc-700 transition-colors hover:bg-white hover:text-zinc-950"
+              onClick={() => setZoom(DEFAULT_ZOOM)}
+              title="Reset zoom to 115%"
+              type="button"
+            >
+              {zoomPercent}%
+            </button>
+            <button
+              aria-label="Zoom in"
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-white hover:text-zinc-950 disabled:pointer-events-none disabled:opacity-35"
+              disabled={zoom >= MAX_ZOOM}
+              onClick={() =>
+                setZoom(Math.round((zoom + ZOOM_STEP) * 100) / 100)
+              }
+              title="Zoom in"
+              type="button"
+            >
+              <Plus className="size-3" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Right: Listen Toggle, Search, and Signature Dark Canvas Pill */}
+      <div className="flex shrink-0 items-center justify-end gap-1.5 [app-region:no-drag]">
+        {document ? (
           <button
-            aria-label="Reset zoom"
-            className="min-w-11 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100 disabled:pointer-events-none disabled:opacity-40"
-            disabled={!document}
-            onClick={() => setZoom(DEFAULT_ZOOM)}
-            title="Reset zoom to 115%"
+            aria-label="Toggle Listen Mode"
+            aria-pressed={listenMode}
+            className={cn(
+              "inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors",
+              listenMode
+                ? "bg-orange-500/14 text-orange-700"
+                : "text-zinc-600 hover:bg-zinc-900/[0.06] hover:text-zinc-950"
+            )}
+            onClick={() => setListenMode(!listenMode)}
+            title="Listen Mode: click any sentence to start synced reading"
             type="button"
           >
-            {zoomPercent}%
+            <Headphones className="size-3.5" />
+            <span className="hidden lg:inline">Listen</span>
           </button>
-          <Button
-            aria-label="Zoom in"
-            className="h-6 w-6"
-            disabled={!document || zoom >= MAX_ZOOM}
-            onClick={() => setZoom(Math.round((zoom + ZOOM_STEP) * 100) / 100)}
-            size="icon"
-            title="Zoom in"
-            variant="ghost"
-          >
-            <Plus className="h-3 w-3" />
-          </Button>
-        </div>
-      </div>
+        ) : null}
 
-      {/* Right: Search, Canvas, Export, AI, Settings */}
-      <div className="flex shrink-0 items-center justify-end gap-1.5 [app-region:no-drag]">
-        <Button
+        <button
           aria-label="Search document and commands"
-          className="text-zinc-300"
+          className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-900/[0.06] hover:text-zinc-950"
           onClick={() => setCommandPaletteOpen(true)}
-          size="sm"
           title="Command Palette & Search (⌘K)"
-          variant="outline"
+          type="button"
         >
-          <Search className="h-3.5 w-3.5 text-zinc-400" />
-          <span className="hidden lg:inline">Search</span>
-          <kbd className="py-0.2 rounded border border-zinc-700/90 bg-zinc-900 px-1 font-mono text-[10px] text-zinc-400">
+          <Search className="size-3.5" />
+          <kbd className="hidden rounded bg-zinc-900/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 xl:inline">
             ⌘K
           </kbd>
-        </Button>
+        </button>
 
-        <Button
+        <button
           aria-label="Toggle concept canvas"
           aria-pressed={canvasOpen}
           className={cn(
-            canvasOpen &&
-              !updatedByAi &&
-              "border-amber-400/45 bg-amber-400/15 text-amber-300 hover:bg-amber-400/20",
-            updatedByAi &&
-              "animate-pulse border-amber-400/75 bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/50 hover:bg-amber-400/25"
+            "inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-[background-color,transform,box-shadow] duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40",
+            canvasButtonTone
           )}
           disabled={!document}
-          onClick={handleCanvasClick}
-          size="sm"
+          onClick={() => toggleCanvas(settings.canvas.preferredRevealMode)}
           title="Concept Canvas (⌘⇧C)"
-          variant="outline"
+          type="button"
         >
-          <Shapes className="h-3.5 w-3.5" />
+          <Shapes className="size-3.5" />
           <span>
             Canvas
-            {canvasElementCount > 0 ? ` • ${canvasElementCount}` : ""}
+            {canvasElementCount > 0 ? ` · ${canvasElementCount}` : ""}
           </span>
-        </Button>
-
-        <Button
-          aria-label="Export notes and canvas"
-          disabled={!document}
-          onClick={() => setExportDialogOpen(true)}
-          size="sm"
-          title="Export Markdown, Obsidian, PNG or SVG"
-          variant="ghost"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">Export</span>
-        </Button>
-
-        <Button
-          aria-label="Toggle AI reading companion"
-          aria-pressed={aiPanelOpen}
-          className={cn(
-            aiPanelOpen &&
-              "border-amber-400/40 bg-amber-400/12 text-amber-300 hover:bg-amber-400/20"
-          )}
-          onClick={toggleAiPanel}
-          size="sm"
-          title="AI Reading Companion"
-          variant="ghost"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">AI</span>
-        </Button>
-
-        <Button
-          aria-label="Open settings"
-          onClick={() => setSettingsOpen(true)}
-          size="icon"
-          title="Settings (⌘,)"
-          variant="ghost"
-        >
-          <Settings className="h-3.5 w-3.5" />
-        </Button>
+        </button>
       </div>
     </header>
   );

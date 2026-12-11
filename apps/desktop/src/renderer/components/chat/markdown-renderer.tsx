@@ -76,10 +76,6 @@ export const parsePdfCitationHref = (
   return { pageNumber, sentenceId };
 };
 
-/**
- * Rewrites standalone plain-text page citations like `[p. 14]` or `[p. 14 · §3.2]`
- * into clickable `pdf://doc/page/14` links without touching fenced or inline code.
- */
 export const preprocessPlainPageCitations = (markdown: string): string => {
   if (!markdown.includes("[")) {
     return markdown;
@@ -139,19 +135,19 @@ const CitationBadge = ({ citation, children }: CitationBadgeProps) => {
   };
 
   return (
-    <span className="mx-0.5 inline-flex items-center overflow-hidden rounded-full border border-sky-500/40 bg-sky-500/15 align-baseline text-[11px] leading-tight text-sky-200">
+    <span className="text-foreground/90 mx-0.5 inline-flex items-center overflow-hidden rounded-md bg-white/[0.08] align-baseline text-[11px] leading-tight transition-colors hover:bg-white/[0.13]">
       <button
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 font-medium transition-colors hover:bg-sky-500/25 hover:text-sky-100"
+        className="inline-flex cursor-pointer items-center gap-1 px-1.5 py-0.5 font-medium transition-colors hover:text-white"
         onClick={handleJump}
         title={`Jump to page ${citation.pageNumber}${citation.sentenceId ? ` (${citation.sentenceId})` : ""}`}
         type="button"
       >
-        <BookOpen className="h-2.5 w-2.5 shrink-0 text-sky-300" />
+        <BookOpen className="text-muted-foreground h-2.5 w-2.5 shrink-0" />
         <span>{children ?? `p. ${citation.pageNumber}`}</span>
       </button>
       <button
         aria-label={`Read from page ${citation.pageNumber}`}
-        className="inline-flex items-center border-l border-sky-500/30 px-1 py-0.5 text-sky-300 transition-colors hover:bg-sky-500/30 hover:text-white"
+        className="text-muted-foreground inline-flex cursor-pointer items-center border-l border-white/[0.08] px-1 py-0.5 transition-colors hover:bg-white/[0.08] hover:text-white"
         onClick={handleReadFromHere}
         title="Read from here"
         type="button"
@@ -177,7 +173,7 @@ const MarkdownAnchor = ({
 
   return (
     <a
-      className="text-sky-400 underline decoration-sky-500/40 underline-offset-2 transition-colors hover:text-sky-300"
+      className="text-brand decoration-brand/35 hover:decoration-brand underline underline-offset-2 transition-colors"
       href={href}
       rel="noopener noreferrer"
       target="_blank"
@@ -205,14 +201,14 @@ export const MarkdownRenderer = ({
   return (
     <div
       className={cn(
-        "prose prose-invert prose-sm max-w-none text-[13px] leading-relaxed break-words text-zinc-100",
-        "[&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_ul]:my-1.5",
-        "[&_h1]:mt-3 [&_h1]:mb-1.5 [&_h1]:text-base [&_h1]:font-semibold",
+        "prose prose-invert prose-sm text-foreground/92 max-w-none text-[13px] leading-[1.6] break-words",
+        "[&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_ul]:my-1.5",
+        "[&_h1]:mt-3 [&_h1]:mb-1.5 [&_h1]:text-[15px] [&_h1]:font-semibold",
         "[&_h2]:mt-2.5 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold",
         "[&_h3]:mt-2 [&_h3]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold",
-        "[&_code]:rounded [&_code]:bg-zinc-800/90 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px]",
-        "[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-zinc-800 [&_pre]:bg-zinc-950 [&_pre_code]:bg-transparent [&_pre_code]:p-0",
-        "[&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-sky-500/50 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-300",
+        "[&_code]:rounded-md [&_code]:bg-white/[0.07] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[11.5px]",
+        "[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:bg-black/35 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0",
+        "[&_blockquote]:text-muted-foreground [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-white/20 [&_blockquote]:pl-3",
         "[&_.katex-display]:my-2 [&_.katex-display]:overflow-x-auto [&_.katex-display]:py-1",
         className
       )}

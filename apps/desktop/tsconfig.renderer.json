@@ -3,6 +3,9 @@
   "compilerOptions": {
     "jsx": "react-jsx",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@/*": ["./src/renderer/*"]
+    },
     "typeRoots": ["./node_modules/@types", "./types"],
     "types": []
   },

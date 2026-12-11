@@ -213,10 +213,10 @@ export const ExportDialog = () => {
                 <button
                   aria-pressed={selected}
                   className={cn(
-                    "flex cursor-pointer flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors",
+                    "flex cursor-pointer flex-col gap-1.5 rounded-2xl p-3.5 text-left transition-colors",
                     selected
-                      ? "border-amber-400/60 bg-amber-400/10"
-                      : "border-zinc-800 bg-zinc-900/50 hover:border-zinc-700 hover:bg-zinc-900"
+                      ? "bg-white/[0.1] ring-1 ring-white/[0.2]"
+                      : "bg-white/[0.04] hover:bg-white/[0.075]"
                   )}
                   key={option.id}
                   onClick={() => setFormat(option.id)}

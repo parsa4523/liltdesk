@@ -1,14 +1,184 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+@import "tw-shimmer";
+
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
+@custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+
+/*
+ * macOS Smoked-Glass + TuffUI Layered Surface Token System
+ *
+ * Depth without heavy borders or harsh glows:
+ * Outer translucent macOS shell -> `surface` -> `surface-inset` -> `surface-raised`.
+ * Center reading stage is an elevated crisp light paper-studio card framed inside
+ * the dark smoked-glass workspace.
+ */
+:root,
+.dark {
+  --radius: 0.75rem;
+
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI",
+    sans-serif;
+  --font-display:
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
+  --font-mono:
+    "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Core dark macOS smoked-charcoal tokens (TuffUI + shadcn compatible) */
+  --background: oklch(0.145 0.002 260);
+  --foreground: oklch(0.955 0.002 260);
+  --card: oklch(0.185 0.002 260);
+  --card-foreground: oklch(0.955 0.002 260);
+  --popover: oklch(0.195 0.003 260);
+  --popover-foreground: oklch(0.955 0.002 260);
+
+  --surface: oklch(0.208 0.003 260);
+  --surface-inset: oklch(0.165 0.002 260);
+  --surface-raised: oklch(0.262 0.004 260);
+
+  --primary: oklch(0.96 0 0);
+  --primary-foreground: oklch(0.14 0 0);
+  --secondary: oklch(0.235 0.003 260);
+  --secondary-foreground: oklch(0.94 0.002 260);
+  --muted: oklch(0.22 0.003 260);
+  --muted-foreground: oklch(0.66 0.006 260);
+  --accent: oklch(0.26 0.004 260);
+  --accent-foreground: oklch(0.96 0 0);
+  --destructive: #ff453a;
+  --destructive-foreground: #ffffff;
+
+  --border: oklch(1 0 0 / 0.08);
+  --input: oklch(1 0 0 / 0.1);
+  --ring: color-mix(in oklab, var(--brand) 55%, transparent);
+
+  /* System accents (Apple macOS + TuffUI) */
+  --brand: #0a84ff;
+  --brand-foreground: #ffffff;
+  --warm: #f26c38;
+  --positive: #30d158;
+  --negative: #ff453a;
+  --warning: #ff9f0a;
+
+  /* TuffUI tactile silver primary & matte secondary buttons */
+  --button: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+  --button-hover: linear-gradient(180deg, #ffffff 0%, #f1f1f4 100%);
+  --button-foreground: #121214;
+  --button-edge: rgba(255, 255, 255, 0.55);
+  --button-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.28);
+  --button-secondary: linear-gradient(180deg, #27272a 0%, #222225 100%);
+  --button-secondary-hover: linear-gradient(180deg, #2f2f34 0%, #28282c 100%);
+
+  /* macOS translucent chrome surfaces */
+  --chrome-shell: rgba(20, 20, 22, 0.84);
+  --chrome-rail: rgba(15, 15, 17, 0.45);
+  --chrome-sidebar: rgba(24, 24, 27, 0.54);
+  --chrome-glass: rgba(28, 28, 32, 0.82);
+
+  /* Elevated paper-studio center stage */
+  --paper-stage: #ffffff;
+  --paper-mat: #f3f3f1;
+  --paper-toolbar: rgba(255, 255, 255, 0.92);
+  --paper-ink: #18181b;
+  --paper-muted: #71717a;
+  --paper-border: rgba(24, 24, 27, 0.08);
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-surface: var(--surface);
+  --color-surface-inset: var(--surface-inset);
+  --color-surface-raised: var(--surface-raised);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-warm: var(--warm);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-warning: var(--warning);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-ui-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --animate-fade-in: fade-in 150ms var(--ease-ui-out);
+  --animate-fade-up: fade-up 280ms var(--ease-ui-out) both;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes fade-up {
+    from {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
+
+  @keyframes collapsible-down {
+    from {
+      height: 0;
+    }
+    to {
+      height: var(
+        --radix-collapsible-content-height,
+        var(--collapsible-panel-height, auto)
+      );
+    }
+  }
+
+  @keyframes collapsible-up {
+    from {
+      height: var(
+        --radix-collapsible-content-height,
+        var(--collapsible-panel-height, auto)
+      );
+    }
+    to {
+      height: 0;
+    }
+  }
+}
 
 @layer base {
-  :root {
-    --font-sans:
-      "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
-      sans-serif;
-    --font-mono:
-      "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo,
-      monospace;
+  * {
+    border-color: var(--color-border);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  }
+
+  html {
+    color-scheme: dark;
+    text-rendering: optimizeLegibility;
   }
 
   html,
@@ -20,13 +190,18 @@
     padding: 0;
     overflow: hidden;
     font-family: var(--font-sans);
+    background: transparent;
+    color: var(--color-foreground);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 }
 
-/* Subtle study-workspace scrollbars */
+/* Native macOS-feel thin scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -34,12 +209,21 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.25);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.45);
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* Light-surface scrollbars inside the elevated paper document stage */
+.paper-scroll::-webkit-scrollbar-thumb {
+  background: rgba(24, 24, 27, 0.16);
+}
+
+.paper-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(24, 24, 27, 0.32);
 }
 
 /* PDF.js text layer selection styling */
@@ -63,7 +247,7 @@
 }
 
 .pdf-text-layer ::selection {
-  background: rgba(251, 191, 36, 0.35);
+  background: rgba(10, 132, 255, 0.24);
 }
 
 @keyframes flash-highlight-pulse {
@@ -83,4 +267,23 @@
 
 .animate-flash-highlight {
   animation: flash-highlight-pulse 1.6s ease-out forwards;
+}
+
+/* macOS vibrancy window shell backdrop */
+.mac-window-shell {
+  background: var(--chrome-shell);
+}
+
+.mac-rail {
+  background: var(--chrome-rail);
+}
+
+.mac-sidebar {
+  background: var(--chrome-sidebar);
+}
+
+.mac-glass {
+  background: var(--chrome-glass);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
 }

@@ -176,19 +176,27 @@ const configureContentSecurityPolicy = (): void => {
 };
 
 const createMainWindow = async (): Promise<BrowserWindow> => {
+  const isMac = process.platform === "darwin";
   const win = new BrowserWindow({
-    backgroundColor: "#09090b",
-    height: 900,
+    backgroundColor: isMac ? "#00000000" : "#141416",
+    height: 920,
     minHeight: 620,
     minWidth: 960,
     title: "PDF Reader — AI-Native Study Workspace",
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    titleBarStyle: isMac ? "hiddenInset" : "default",
+    ...(isMac
+      ? {
+          trafficLightPosition: { x: 14, y: 15 },
+          vibrancy: "under-window" as const,
+          visualEffectState: "active" as const,
+        }
+      : {}),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       preload: path.join(import.meta.dirname, "preload.cjs"),
     },
-    width: 1440,
+    width: 1460,
   });
 
   win.on("closed", () => {
@@ -211,12 +219,21 @@ const openOrFocusDetachedCanvas = async (
     return detachedCanvasWindow;
   }
 
+  const isMac = process.platform === "darwin";
   const win = new BrowserWindow({
-    backgroundColor: "#09090b",
+    backgroundColor: isMac ? "#00000000" : "#141416",
     height: 760,
     minHeight: 480,
     minWidth: 640,
     title: "Concept Canvas — PDF Reader",
+    titleBarStyle: isMac ? "hiddenInset" : "default",
+    ...(isMac
+      ? {
+          trafficLightPosition: { x: 14, y: 14 },
+          vibrancy: "under-window" as const,
+          visualEffectState: "active" as const,
+        }
+      : {}),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -437,6 +454,7 @@ const main = async (): Promise<void> => {
       parsed = await ingestPdfFile({
         dictionary: settings.tts.pronunciationDictionary,
         filePath,
+        layoutModelsDir: paths.layoutModelsDir,
         onProgress: (progress) => {
           sendToWindow(
             mainWindow,

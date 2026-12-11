@@ -505,6 +505,7 @@ export const PdfOverlayLayer = ({
         listenMode ? "cursor-pointer" : ""
       )}
       data-pdf-overlay-page={pageNumber}
+      data-active-sentence-id={activeSentence?.id}
       ref={overlayRef}
       style={{ height, width }}
     >
@@ -596,6 +597,7 @@ export const PdfOverlayLayer = ({
         ? activeSentence.rects.map((rect, rectIdx) => (
             <div
               className="pointer-events-none absolute rounded-[3px] bg-amber-300/35 mix-blend-multiply ring-1 ring-amber-400/55 transition-all duration-150"
+              data-tts-sentence-highlight={rectIdx}
               key={`tts-sent-${activeSentence.id}-${rect.x}-${rect.y}-${rectIdx}`}
               style={{
                 height: rect.h * height,

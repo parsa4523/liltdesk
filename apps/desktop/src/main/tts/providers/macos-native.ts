@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -103,17 +104,42 @@ const mapGender = (raw?: string): "female" | "male" | "neutral" | undefined => {
 };
 
 const resolveDefaultSwiftSourcePath = (): string => {
-  if (import.meta.dirname) {
-    return path.join(import.meta.dirname, HELPER_SOURCE_NAME);
-  }
-  return path.join(
-    process.cwd(),
-    "src",
-    "main",
-    "tts",
-    "providers",
+  // The Vite build flattens main into `.vite/build`, so `import.meta.dirname`
+  // points there and never contains the source. Probe the dev source trees too;
+  // without this the provider silently reports a missing compiler.
+  const defaultPath = path.join(
+    import.meta.dirname ?? process.cwd(),
     HELPER_SOURCE_NAME
   );
+  const candidates = [
+    defaultPath,
+    path.resolve(
+      process.cwd(),
+      "src",
+      "main",
+      "tts",
+      "providers",
+      HELPER_SOURCE_NAME
+    ),
+    path.resolve(
+      process.cwd(),
+      "apps",
+      "desktop",
+      "src",
+      "main",
+      "tts",
+      "providers",
+      HELPER_SOURCE_NAME
+    ),
+  ];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return defaultPath;
 };
 
 const extractSayVoiceName = (voiceId?: string): string | null => {

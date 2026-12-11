@@ -29,22 +29,22 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const BUTTON_VARIANT_STYLES: Record<ButtonVariant, string> = {
   danger:
-    "bg-rose-500/15 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 hover:border-rose-400/50 active:bg-rose-500/30",
+    "bg-negative/15 text-negative border border-transparent hover:bg-negative/25 active:scale-[0.98]",
   ghost:
-    "bg-transparent text-zinc-300 border border-transparent hover:bg-zinc-800/80 hover:text-zinc-100 active:bg-zinc-800",
+    "bg-transparent text-muted-foreground border border-transparent hover:bg-white/[0.07] hover:text-foreground active:scale-[0.98]",
   outline:
-    "bg-zinc-950/60 text-zinc-200 border border-zinc-800 hover:bg-zinc-900 hover:border-zinc-700 hover:text-zinc-100 active:bg-zinc-800",
+    "bg-white/[0.045] text-foreground/90 border border-white/[0.08] hover:bg-white/[0.085] hover:border-white/[0.14] hover:text-foreground active:scale-[0.98]",
   primary:
-    "bg-amber-400 text-zinc-950 border border-amber-300/80 font-medium hover:bg-amber-300 active:bg-amber-400/90 shadow-xs shadow-amber-950/40",
+    "border border-(--button-edge) bg-(image:--button) bg-origin-border text-(--button-foreground) shadow-(--button-shadow) font-medium hover:bg-(image:--button-hover) active:scale-[0.98]",
   secondary:
-    "bg-zinc-800/90 text-zinc-100 border border-zinc-700/80 hover:bg-zinc-800 hover:border-zinc-600 active:bg-zinc-700/80",
+    "bg-(image:--button-secondary) text-foreground border border-white/[0.07] hover:bg-(image:--button-secondary-hover) active:scale-[0.98]",
 };
 
 const BUTTON_SIZE_STYLES: Record<ButtonSize, string> = {
-  icon: "h-7 w-7 p-0 justify-center",
-  md: "h-9 px-3.5 text-sm gap-2",
-  sm: "h-7.5 px-2.5 text-xs gap-1.5",
-  xs: "h-6.5 px-2 text-[11px] gap-1",
+  icon: "h-7 w-7 p-0 justify-center rounded-full",
+  md: "h-9 px-4 text-[13px] gap-2 rounded-full",
+  sm: "h-7.5 px-3 text-xs gap-1.5 rounded-full",
+  xs: "h-6.5 px-2.5 text-[11px] gap-1 rounded-full",
 };
 
 export const Button = ({
@@ -58,7 +58,7 @@ export const Button = ({
 }: ButtonProps) => (
   <button
     className={cn(
-      "inline-flex shrink-0 cursor-pointer items-center rounded-md transition-colors duration-150 select-none focus-visible:ring-2 focus-visible:ring-amber-400/60 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45",
+      "focus-visible:ring-ring inline-flex shrink-0 cursor-pointer items-center font-medium transition-[background-color,border-color,color,scale,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] select-none focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40",
       BUTTON_VARIANT_STYLES[variant],
       BUTTON_SIZE_STYLES[size],
       className
@@ -80,11 +80,11 @@ export interface BadgeProps {
 }
 
 const BADGE_VARIANT_STYLES: Record<BadgeVariant, string> = {
-  amber: "bg-amber-400/15 text-amber-300 border-amber-400/30",
-  default: "bg-zinc-800/90 text-zinc-300 border-zinc-700/80",
-  emerald: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-  rose: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-  sky: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+  amber: "bg-warm/15 text-warm",
+  default: "bg-white/[0.07] text-muted-foreground",
+  emerald: "bg-positive/15 text-positive",
+  rose: "bg-negative/15 text-negative",
+  sky: "bg-brand/15 text-brand",
 };
 
 export const Badge = ({
@@ -94,7 +94,7 @@ export const Badge = ({
 }: BadgeProps) => (
   <span
     className={cn(
-      "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] leading-tight font-medium whitespace-nowrap",
+      "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] leading-tight font-medium whitespace-nowrap",
       BADGE_VARIANT_STYLES[variant],
       className
     )}
@@ -126,21 +126,21 @@ export const ModalDialog = ({
 }: ModalDialogProps) => (
   <Dialog.Root onOpenChange={(nextOpen) => onOpenChange(nextOpen)} open={open}>
     <Dialog.Portal>
-      <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+      <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
       <Dialog.Popup
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 flex max-h-[86vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl shadow-black/70 transition-all duration-150 focus:outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0",
+          "text-foreground fixed top-1/2 left-1/2 z-50 flex max-h-[86vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[1.25rem] border border-white/[0.09] bg-[#1a1a1d]/95 shadow-2xl shadow-black/70 backdrop-blur-2xl transition-all duration-150 focus:outline-none data-ending-style:scale-96 data-ending-style:opacity-0 data-starting-style:scale-96 data-starting-style:opacity-0",
           maxWidthClassName,
           className
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-zinc-800/90 bg-zinc-900/60 px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-white/[0.07] bg-white/[0.02] px-5 py-4">
           <div className="min-w-0 flex-1">
-            <Dialog.Title className="text-base font-semibold tracking-tight text-zinc-100">
+            <Dialog.Title className="text-foreground text-[15px] font-semibold tracking-tight">
               {title}
             </Dialog.Title>
             {description ? (
-              <Dialog.Description className="mt-1 text-xs text-zinc-400">
+              <Dialog.Description className="text-muted-foreground mt-0.5 text-xs">
                 {description}
               </Dialog.Description>
             ) : null}
@@ -149,7 +149,7 @@ export const ModalDialog = ({
             {headerExtra}
             <Dialog.Close
               aria-label="Close dialog"
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100 focus-visible:ring-2 focus-visible:ring-amber-400/60 focus-visible:outline-none"
+              className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:outline-none"
             >
               <X className="h-4 w-4" />
             </Dialog.Close>
@@ -199,7 +199,7 @@ export const PopoverPanel = ({
     <Popover.Trigger
       aria-label={triggerAriaLabel}
       className={cn(
-        "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-200 transition-colors hover:border-zinc-700 hover:bg-zinc-800/90 hover:text-zinc-100 focus-visible:ring-2 focus-visible:ring-amber-400/60 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45",
+        "text-foreground/90 hover:text-foreground focus-visible:ring-ring inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1 text-xs transition-colors hover:bg-white/[0.11] focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45",
         triggerClassName
       )}
       disabled={disabled}
@@ -216,7 +216,7 @@ export const PopoverPanel = ({
       >
         <Popover.Popup
           className={cn(
-            "z-50 rounded-xl border border-zinc-800 bg-zinc-950/98 p-3 text-zinc-100 shadow-2xl shadow-black/75 backdrop-blur-md transition-all duration-150 focus:outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0",
+            "text-foreground z-50 rounded-2xl border border-white/[0.09] bg-[#1e1e22]/95 p-3 shadow-2xl shadow-black/70 backdrop-blur-2xl transition-all duration-150 focus:outline-none data-ending-style:scale-96 data-ending-style:opacity-0 data-starting-style:scale-96 data-starting-style:opacity-0",
             className
           )}
         >
@@ -253,13 +253,13 @@ export const ToggleSwitch = ({
       aria-label={ariaLabel ?? label}
       checked={checked}
       className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-zinc-700 bg-zinc-800 p-0.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-amber-400/60 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45 data-checked:border-amber-400/70 data-checked:bg-amber-400"
+        "focus-visible:ring-ring data-checked:bg-positive relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-white/[0.12] p-0.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45"
       )}
       disabled={disabled}
       id={id}
       onCheckedChange={(nextChecked) => onCheckedChange(nextChecked)}
     >
-      <Switch.Thumb className="block h-3.5 w-3.5 rounded-full bg-zinc-200 shadow-xs transition-transform duration-150 data-checked:translate-x-4 data-checked:bg-zinc-950" />
+      <Switch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150 data-checked:translate-x-4" />
     </Switch.Root>
   );
 
@@ -278,14 +278,14 @@ export const ToggleSwitch = ({
       <div className="min-w-0 flex-1">
         {label ? (
           <label
-            className="block cursor-pointer text-xs font-medium text-zinc-200 select-none"
+            className="text-foreground/90 block cursor-pointer text-xs font-medium select-none"
             htmlFor={id}
           >
             {label}
           </label>
         ) : null}
         {description ? (
-          <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+          <p className="text-muted-foreground mt-0.5 text-[11px] leading-snug">
             {description}
           </p>
         ) : null}
@@ -302,7 +302,7 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 export const Input = ({ className, ref, ...props }: InputProps) => (
   <input
     className={cn(
-      "h-8.5 w-full rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 text-xs text-zinc-100 transition-colors placeholder:text-zinc-500 focus:border-amber-400/70 focus:bg-zinc-900 focus:ring-2 focus:ring-amber-400/20 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+      "bg-surface-inset text-foreground placeholder:text-muted-foreground/70 focus:bg-surface-inset focus:ring-brand/50 h-8.5 w-full rounded-xl px-3 text-xs ring-1 ring-white/[0.08] transition-[background-color,box-shadow] focus:ring-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50",
       className
     )}
     ref={ref}
@@ -325,7 +325,7 @@ export const Select = ({
   <div className={cn("relative w-full", wrapperClassName)}>
     <select
       className={cn(
-        "h-8.5 w-full cursor-pointer appearance-none rounded-md border border-zinc-800 bg-zinc-900/90 pr-7 pl-2.5 text-xs text-zinc-100 transition-colors focus:border-amber-400/70 focus:bg-zinc-900 focus:ring-2 focus:ring-amber-400/20 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+        "bg-surface-inset text-foreground focus:ring-brand/50 h-8.5 w-full cursor-pointer appearance-none rounded-xl pr-8 pl-3 text-xs ring-1 ring-white/[0.08] transition-[background-color,box-shadow] focus:ring-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50",
         className
       )}
       ref={ref}
@@ -335,7 +335,7 @@ export const Select = ({
     </select>
     <ChevronDown
       aria-hidden="true"
-      className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400"
+      className="text-muted-foreground pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2"
     />
   </div>
 );

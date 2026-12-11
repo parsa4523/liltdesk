@@ -353,7 +353,7 @@ const EmptyViewportState = ({
 
   return (
     <div
-      className="flex h-full w-full flex-col items-center justify-center overflow-y-auto bg-zinc-950 px-6 py-10 text-zinc-100"
+      className="paper-scroll flex h-full w-full flex-col items-center justify-center overflow-y-auto bg-[#f4f4f2] px-6 py-10 text-zinc-900"
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
@@ -361,29 +361,29 @@ const EmptyViewportState = ({
       <div className="w-full max-w-lg space-y-6">
         <div
           className={cn(
-            "flex flex-col items-center rounded-2xl border border-dashed px-8 py-10 text-center transition-colors",
+            "flex flex-col items-center rounded-2xl border border-dashed px-8 py-11 text-center transition-all duration-150",
             isDragging
-              ? "border-amber-400 bg-amber-400/10"
-              : "border-zinc-800 bg-zinc-900/50"
+              ? "border-zinc-900 bg-white shadow-lg"
+              : "border-zinc-300/90 bg-white/80 shadow-xs"
           )}
         >
-          <div className="mb-4 flex size-12 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-amber-400 shadow-inner">
+          <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-zinc-900/[0.06] text-zinc-800">
             {isDragging ? (
-              <Upload className="size-6" />
+              <Upload className="size-5" />
             ) : (
-              <BookOpen className="size-6" />
+              <BookOpen className="size-5" />
             )}
           </div>
-          <h1 className="text-lg font-semibold tracking-tight text-zinc-100">
-            AI-Native PDF Study Workspace
+          <h1 className="text-[17px] font-semibold tracking-tight text-zinc-900">
+            Open a document to begin
           </h1>
-          <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-zinc-400">
-            Open an academic paper or book for synchronized audio reading,
-            reading-position-aware AI discussion, and concept mapping.
+          <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-zinc-500">
+            Read papers and books with synchronized audio playback,
+            page-grounded AI companion, and interactive concept mapping.
           </p>
 
           <button
-            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 shadow-sm transition-colors hover:bg-amber-300 disabled:opacity-60"
+            className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-full bg-zinc-900 px-5 py-2 text-xs font-medium text-white shadow-sm transition-[background-color,transform] duration-150 hover:bg-zinc-800 active:scale-[0.97] disabled:opacity-60"
             disabled={isOpening}
             onClick={() => {
               void onOpenFilePicker();
@@ -395,41 +395,44 @@ const EmptyViewportState = ({
             ) : (
               <FolderOpen className="size-3.5" />
             )}
-            <span>{isOpening ? "Opening PDF..." : "Open PDF"}</span>
+            <span>{isOpening ? "Opening PDF…" : "Open PDF"}</span>
           </button>
 
-          <p className="mt-3 text-[11px] text-zinc-500">
-            or drag and drop a <span className="font-mono">.pdf</span> file here
+          <p className="mt-3 text-[11px] text-zinc-400">
+            or drop a <span className="font-mono text-zinc-500">.pdf</span> file
+            anywhere here
           </p>
         </div>
 
         {recentDocuments.length > 0 ? (
           <div className="space-y-2">
-            <h2 className="px-1 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+            <h2 className="px-1 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
               Recent Documents
             </h2>
-            <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-900/40">
+            <div className="divide-y divide-black/[0.05] overflow-hidden rounded-2xl bg-white shadow-xs ring-1 ring-black/[0.05]">
               {recentDocuments.slice(0, 6).map((doc) => (
                 <button
-                  className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-zinc-800/60"
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-zinc-50"
                   key={doc.documentHash}
                   onClick={() => {
                     void onOpenFilePath?.(doc.filePath);
                   }}
                   type="button"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <FileText className="size-4 shrink-0 text-zinc-500" />
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900/[0.05] text-zinc-500">
+                      <FileText className="size-3.5" />
+                    </div>
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-medium text-zinc-200">
+                      <p className="truncate text-xs font-medium text-zinc-900">
                         {doc.title}
                       </p>
-                      <p className="truncate text-[11px] text-zinc-500">
+                      <p className="truncate text-[11px] text-zinc-400">
                         {doc.author ?? doc.fileName}
                       </p>
                     </div>
                   </div>
-                  <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                  <span className="shrink-0 rounded-md bg-zinc-900/[0.05] px-2 py-0.5 font-mono text-[10px] text-zinc-500">
                     p. {doc.lastPage} / {doc.pageCount}
                   </span>
                 </button>
@@ -457,7 +460,7 @@ const SelectionActionPopover = ({
 }: SelectionActionPopoverProps) => (
   <div
     aria-label="Selection actions"
-    className="absolute z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-zinc-700/90 bg-zinc-900/95 px-2 py-1.5 text-zinc-100 shadow-xl shadow-black/40 backdrop-blur-md"
+    className="mac-glass text-foreground absolute z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/[0.14] px-2.5 py-1.5 shadow-2xl shadow-black/45"
     data-selection-popover="true"
     onMouseDown={(event) => {
       event.preventDefault();
@@ -468,14 +471,14 @@ const SelectionActionPopover = ({
       top: floating.anchorY,
     }}
   >
-    <div className="flex items-center gap-1 pr-1">
+    <div className="flex items-center gap-1.5 pr-1">
       {ANNOTATION_COLORS.map((color) => {
         const style = ANNOTATION_COLOR_STYLES[color];
         return (
           <button
             aria-label={`Highlight in ${style.label}`}
             className={cn(
-              "size-4 rounded-full border border-white/25 transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-400",
+              "focus-visible:outline-ring size-4 cursor-pointer rounded-full border border-white/25 transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-1",
               style.dot
             )}
             key={color}
@@ -489,21 +492,21 @@ const SelectionActionPopover = ({
       })}
     </div>
 
-    <div className="h-4 w-px bg-zinc-700/80" />
+    <div className="h-4 w-px bg-white/[0.12]" />
 
     <button
-      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-amber-200 transition-colors hover:bg-amber-400/15 hover:text-amber-100"
+      className="text-foreground inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/[0.12]"
       onClick={() => {
         onAskAi(floating.selection);
       }}
       type="button"
     >
-      <Sparkles className="size-3" />
+      <Sparkles className="text-warm size-3" />
       <span>Ask AI</span>
     </button>
 
     <button
-      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white disabled:opacity-40"
+      className="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/[0.1] disabled:opacity-40"
       disabled={floating.selection.sentenceIds.length === 0}
       onClick={() => {
         onReadSelection(floating.selection);
@@ -663,7 +666,7 @@ const PdfPageItem = ({
 
   return (
     <div
-      className="relative mx-auto overflow-hidden rounded-[2px] bg-white shadow-xl ring-1 shadow-black/40 ring-black/20"
+      className="relative mx-auto overflow-hidden rounded-[6px] bg-white shadow-[0_6px_28px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.06]"
       data-pdf-page-number={pageNumber}
       style={{
         height: renderedSize.height,
@@ -770,6 +773,7 @@ export const PdfViewport = ({
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [readerReady, setReaderReady] = useState(false);
   const [floatingSelection, setFloatingSelection] =
     useState<FloatingSelectionState | null>(null);
 
@@ -880,7 +884,7 @@ export const PdfViewport = ({
       PAGE_GAP_PX,
     getScrollElement: () => scrollContainerRef.current,
     overscan: 2,
-    paddingEnd: VIEWPORT_PADDING_Y,
+    paddingEnd: VIEWPORT_PADDING_Y + 68,
     paddingStart: VIEWPORT_PADDING_Y,
   });
 
@@ -981,8 +985,10 @@ export const PdfViewport = ({
       scrollToSentence,
     };
     registerViewportController(controller);
+    setReaderReady(true);
     return () => {
       registerViewportController(null);
+      setReaderReady(false);
     };
   }, [
     capturePageVisual,
@@ -1371,31 +1377,32 @@ export const PdfViewport = ({
   return (
     <div
       className={cn(
-        "relative flex h-full w-full flex-col overflow-hidden bg-zinc-900/90",
+        "relative flex h-full w-full flex-col overflow-hidden bg-[#f4f4f2]",
         className
       )}
       ref={viewportWrapperRef}
     >
       {pdfError ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-          <p className="text-sm font-medium text-rose-400">
+          <p className="text-sm font-medium text-rose-600">
             Unable to display PDF
           </p>
-          <p className="max-w-md text-xs text-zinc-400">{pdfError}</p>
+          <p className="max-w-md text-xs text-zinc-500">{pdfError}</p>
         </div>
       ) : null}
 
       {!pdfError && !pdfDoc ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-zinc-400">
-          <Loader2 className="size-4 animate-spin text-amber-400" />
-          <span>Loading document...</span>
+        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-zinc-500">
+          <Loader2 className="size-4 animate-spin text-zinc-700" />
+          <span>Loading document…</span>
         </div>
       ) : null}
 
       {!pdfError && pdfDoc ? (
         <div
           aria-label={`${document.metadata.title} PDF viewer`}
-          className="h-full w-full overflow-auto"
+          className="paper-scroll h-full w-full overflow-auto"
+          data-reader-ready={readerReady ? "true" : "false"}
           ref={scrollContainerRef}
         >
           <div

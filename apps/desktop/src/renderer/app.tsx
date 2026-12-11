@@ -15,11 +15,13 @@ import { FloatingCanvasOverlay } from "./components/canvas/floating-canvas-overl
 import { AiChatPanel } from "./components/chat/ai-chat-panel";
 import { CommandPalette } from "./components/layout/command-palette";
 import { ExportDialog } from "./components/layout/export-dialog";
+import { IconRail } from "./components/layout/icon-rail";
 import { SettingsDialog } from "./components/layout/settings-dialog";
 import { TopBar } from "./components/layout/top-bar";
 import { TtsTransportBar } from "./components/layout/tts-transport-bar";
 import { PdfViewport } from "./components/pdf/pdf-viewport";
 import { TocSidebar } from "./components/pdf/toc-sidebar";
+import { TooltipProvider } from "./components/ui/tooltip";
 import { useCanvasStore } from "./store/canvas-store";
 import { useChatStore } from "./store/chat-store";
 import { useTtsStore } from "./store/tts-store";
@@ -596,68 +598,99 @@ export const App = () => {
   );
 
   const showDockedCanvas = canvasOpen && canvasDisplayMode === "docked";
+  let centerPanelDefaultSize = "100%";
+  if (aiPanelOpen && tocOpen) {
+    centerPanelDefaultSize = "53%";
+  } else if (aiPanelOpen || tocOpen) {
+    centerPanelDefaultSize = "74%";
+  }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
-      <TopBar
-        onOpenPdf={() => {
-          void handleOpenPdfPicker();
-        }}
-      />
+    <TooltipProvider delay={260}>
+      <div className="mac-window-shell text-foreground flex h-screen w-screen overflow-hidden">
+        {/* Far-left native macOS icon rail */}
+        <IconRail
+          onOpenPdf={() => {
+            void handleOpenPdfPicker();
+          }}
+        />
 
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <Group className="h-full w-full" orientation="horizontal">
-          {tocOpen ? (
-            <>
-              <Panel defaultSize="18%" maxSize="32%" minSize="12%">
-                <TocSidebar
-                  onOpenFilePath={openDocumentByPath}
-                  onOpenFilePicker={handleOpenPdfPicker}
-                />
-              </Panel>
-              <Separator className="w-1 bg-zinc-800/70 transition-colors hover:bg-amber-400/60" />
-            </>
-          ) : null}
+        {/* Main 3-zone spatial workspace: Left AI Companion | Center Paper Studio | Right Inspector */}
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <Group className="h-full w-full" orientation="horizontal">
+            {aiPanelOpen ? (
+              <>
+                <Panel defaultSize="27%" maxSize="44%" minSize="20%">
+                  <AiChatPanel />
+                </Panel>
+                <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
+                  <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
+                </Separator>
+              </>
+            ) : null}
 
-          <Panel defaultSize={aiPanelOpen ? "62%" : "100%"} minSize="35%">
-            <div className="relative h-full w-full overflow-hidden">
-              <PdfViewport
-                onOpenFilePath={openDocumentByPath}
-                onOpenFilePicker={handleOpenPdfPicker}
-              />
-              <FloatingCanvasOverlay onNavigatePdf={handleCanvasNavigatePdf} />
-            </div>
-          </Panel>
+            <Panel defaultSize={centerPanelDefaultSize} minSize="34%">
+              <div className="flex h-full w-full flex-col px-1.5 py-2">
+                <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-[#f4f4f2] text-zinc-900 shadow-2xl ring-1 shadow-black/45 ring-white/[0.1]">
+                  <TopBar
+                    onOpenPdf={() => {
+                      void handleOpenPdfPicker();
+                    }}
+                  />
 
-          {showDockedCanvas ? (
-            <>
-              <Separator className="w-1 bg-zinc-800/70 transition-colors hover:bg-amber-400/60" />
-              <Panel defaultSize="32%" maxSize="55%" minSize="22%">
-                <ConceptCanvas
-                  onNavigatePdf={handleCanvasNavigatePdf}
-                  windowMode="main"
-                />
-              </Panel>
-            </>
-          ) : null}
+                  <div className="relative min-h-0 flex-1 overflow-hidden">
+                    <PdfViewport
+                      onOpenFilePath={openDocumentByPath}
+                      onOpenFilePicker={handleOpenPdfPicker}
+                    />
+                    <FloatingCanvasOverlay
+                      onNavigatePdf={handleCanvasNavigatePdf}
+                    />
+                    <TtsTransportBar />
+                  </div>
+                </div>
+              </div>
+            </Panel>
 
-          {aiPanelOpen ? (
-            <>
-              <Separator className="w-1 bg-zinc-800/70 transition-colors hover:bg-amber-400/60" />
-              <Panel defaultSize="28%" maxSize="48%" minSize="20%">
-                <AiChatPanel />
-              </Panel>
-            </>
-          ) : null}
-        </Group>
+            {showDockedCanvas ? (
+              <>
+                <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
+                  <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
+                </Separator>
+                <Panel defaultSize="30%" maxSize="50%" minSize="20%">
+                  <div className="h-full w-full py-2 pr-1.5">
+                    <div className="bg-surface-inset h-full w-full overflow-hidden rounded-2xl border border-white/[0.08] shadow-xl shadow-black/35">
+                      <ConceptCanvas
+                        onNavigatePdf={handleCanvasNavigatePdf}
+                        windowMode="main"
+                      />
+                    </div>
+                  </div>
+                </Panel>
+              </>
+            ) : null}
+
+            {tocOpen ? (
+              <>
+                <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
+                  <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
+                </Separator>
+                <Panel defaultSize="20%" maxSize="32%" minSize="14%">
+                  <TocSidebar
+                    onOpenFilePath={openDocumentByPath}
+                    onOpenFilePicker={handleOpenPdfPicker}
+                  />
+                </Panel>
+              </>
+            ) : null}
+          </Group>
+        </div>
+
+        <CommandPalette onOpenFilePath={openDocumentByPath} />
+        <SettingsDialog />
+        <ExportDialog />
+        <Toaster position="bottom-right" richColors theme="dark" />
       </div>
-
-      <TtsTransportBar />
-
-      <CommandPalette onOpenFilePath={openDocumentByPath} />
-      <SettingsDialog />
-      <ExportDialog />
-      <Toaster position="bottom-right" richColors theme="dark" />
-    </div>
+    </TooltipProvider>
   );
 };

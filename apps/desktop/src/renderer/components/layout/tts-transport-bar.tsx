@@ -15,15 +15,21 @@ import {
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import {
+  Badge,
+  Button,
+  PopoverPanel,
+  ToggleSwitch,
+} from "@/components/ui/primitives";
+import { cn } from "@/lib/utils";
+import { useTtsStore } from "@/store/tts-store";
+import { useWorkspaceStore } from "@/store/workspace-store";
+
 import type {
   SkipRules,
   TtsProviderId,
   VoiceProfile,
 } from "../../../shared/types/tts";
-import { cn } from "../../lib/cn";
-import { useTtsStore } from "../../store/tts-store";
-import { useWorkspaceStore } from "../../store/workspace-store";
-import { Badge, Button, PopoverPanel, ToggleSwitch } from "../ui/primitives";
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
@@ -116,10 +122,10 @@ const VoicePickerContent = ({
 
   return (
     <div className="w-80">
-      <div className="mb-2 flex items-center justify-between border-b border-zinc-800/90 pb-2">
+      <div className="mb-2.5 flex items-center justify-between border-b border-white/[0.07] pb-2.5">
         <div>
-          <p className="text-xs font-semibold text-zinc-100">TTS Voice</p>
-          <p className="text-[11px] text-zinc-400">
+          <p className="text-foreground text-xs font-semibold">TTS Voice</p>
+          <p className="text-muted-foreground text-[11px]">
             Switch local or cloud voice immediately
           </p>
         </div>
@@ -138,7 +144,7 @@ const VoicePickerContent = ({
       </div>
 
       {groupedVoices.length === 0 ? (
-        <div className="py-6 text-center text-xs text-zinc-400">
+        <div className="text-muted-foreground py-6 text-center text-xs">
           No voices available yet. Configure a provider in Settings or refresh.
         </div>
       ) : (
@@ -148,7 +154,7 @@ const VoicePickerContent = ({
             return (
               <div className="space-y-1" key={providerId}>
                 <div className="flex items-center justify-between px-1">
-                  <span className="text-[11px] font-medium text-zinc-400">
+                  <span className="text-muted-foreground text-[11px] font-medium">
                     {PROVIDER_LABELS[providerId]}
                   </span>
                   <Badge variant={isLocal ? "emerald" : "sky"}>
@@ -163,10 +169,10 @@ const VoicePickerContent = ({
                     return (
                       <button
                         className={cn(
-                          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+                          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors",
                           isSelected
-                            ? "bg-amber-400/15 text-amber-200"
-                            : "text-zinc-200 hover:bg-zinc-800/80"
+                            ? "text-foreground bg-white/[0.11]"
+                            : "text-foreground/85 hover:bg-white/[0.06]"
                         )}
                         key={`${voice.providerId}:${voice.id}`}
                         onClick={() => onSelectVoice(voice)}
@@ -176,13 +182,13 @@ const VoicePickerContent = ({
                           <div className="truncate font-medium">
                             {voice.name}
                           </div>
-                          <div className="truncate text-[10px] text-zinc-400">
+                          <div className="text-muted-foreground truncate text-[10px]">
                             {voice.language}
                             {voice.gender ? ` · ${voice.gender}` : ""}
                           </div>
                         </div>
                         {isSelected ? (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                          <Check className="text-foreground h-3.5 w-3.5 shrink-0" />
                         ) : null}
                       </button>
                     );
@@ -212,14 +218,14 @@ const SkipRulesContent = ({
   onChangeRule,
 }: SkipRulesContentProps) => (
   <div className="w-80 space-y-2.5">
-    <div className="border-b border-zinc-800/90 pb-2">
+    <div className="border-b border-white/[0.07] pb-2.5">
       <div className="flex items-center justify-between">
-        <p className="text-xs font-semibold text-zinc-100">Skip Rules</p>
+        <p className="text-foreground text-xs font-semibold">Skip Rules</p>
         <Badge variant={hasDocument ? "amber" : "default"}>
           {hasDocument ? "This Document" : "Defaults"}
         </Badge>
       </div>
-      <p className="mt-0.5 text-[11px] text-zinc-400">
+      <p className="text-muted-foreground mt-0.5 text-[11px]">
         Choose which structural blocks audio reading skips
       </p>
     </div>
@@ -236,7 +242,7 @@ const SkipRulesContent = ({
         />
       ))}
 
-      <div className="ml-3 border-l border-zinc-800 pl-3">
+      <div className="ml-3 border-l border-white/[0.08] pl-3">
         <ToggleSwitch
           checked={rules.speakMathPlaceholder}
           description='Speak brief placeholder (e.g. "Equation") when skipping raw math'
@@ -262,7 +268,7 @@ const PlayPauseIcon = ({
   isPlayingActively,
 }: PlayPauseIconProps) => {
   if (isLoading) {
-    return <Loader2 className="h-4 w-4 animate-spin" />;
+    return <Loader2 className="h-3.5 w-3.5 animate-spin" />;
   }
   if (isPlayingActively) {
     return <Pause className="h-3.5 w-3.5 fill-current" />;
@@ -273,7 +279,6 @@ const PlayPauseIcon = ({
 interface NowReadingTickerProps {
   error: string | null;
   speakingExplanation: boolean;
-  hasDoc: boolean;
   listenMode: boolean;
   activeSentence: { id: string; pageNumber: number; rawText: string } | null;
   activeSectionTitle: string | null;
@@ -283,7 +288,6 @@ interface NowReadingTickerProps {
 const NowReadingTicker = ({
   error,
   speakingExplanation,
-  hasDoc,
   listenMode,
   activeSentence,
   activeSectionTitle,
@@ -292,10 +296,10 @@ const NowReadingTicker = ({
   if (error) {
     return (
       <div
-        className="flex min-w-0 items-center gap-1.5 rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-300"
+        className="bg-negative/15 text-negative flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px]"
         title={error}
       >
-        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+        <AlertCircle className="h-3 w-3 shrink-0" />
         <span className="truncate">{error}</span>
       </div>
     );
@@ -313,42 +317,37 @@ const NowReadingTicker = ({
   if (activeSentence) {
     return (
       <button
-        className="group flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-xs transition-colors hover:bg-zinc-900"
+        className="group flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2 py-0.5 text-left text-[11px] transition-colors hover:bg-white/[0.06]"
         onClick={() =>
           onJumpToSentence(activeSentence.pageNumber, activeSentence.id)
         }
         title="Jump to active sentence"
         type="button"
       >
-        <span className="shrink-0 text-[11px] font-medium text-amber-400">
-          Now reading:
-        </span>
-        <span className="shrink-0 font-mono text-[11px] text-zinc-300">
+        <span className="bg-warm size-1.5 shrink-0 rounded-full" />
+        <span className="text-foreground/80 shrink-0 font-mono text-[10px]">
           p.{activeSentence.pageNumber}
-          {activeSectionTitle ? ` §${activeSectionTitle}` : ""}
+          {activeSectionTitle ? ` · ${activeSectionTitle}` : ""}
         </span>
-        <span className="text-zinc-600">—</span>
-        <span className="truncate text-zinc-400 group-hover:text-zinc-200">
+        <span className="text-muted-foreground group-hover:text-foreground/90 truncate">
           “{activeSentence.rawText}”
         </span>
       </button>
     );
   }
 
-  let idleMessage = "Open a PDF to enable synchronized audio reading";
-  if (hasDoc) {
-    idleMessage = listenMode
-      ? "Listen Mode active — click any sentence to start reading"
-      : "Alt+Click any sentence or press Play to start synced reading";
-  }
-
   return (
-    <span className="truncate text-[11px] text-zinc-500">{idleMessage}</span>
+    <span className="text-muted-foreground truncate text-[11px]">
+      {listenMode
+        ? "Listen Mode — click any sentence"
+        : "⌥+Click any sentence or press Play"}
+    </span>
   );
 };
 
 export const TtsTransportBar = () => {
   const document = useWorkspaceStore((s) => s.document);
+  const audioBarOpen = useWorkspaceStore((s) => s.audioBarOpen);
   const settings = useWorkspaceStore((s) => s.settings);
   const setSettings = useWorkspaceStore((s) => s.setSettings);
   const navigateToLocation = useWorkspaceStore((s) => s.navigateToLocation);
@@ -411,6 +410,10 @@ export const TtsTransportBar = () => {
     return count;
   }, [skipRules]);
 
+  if (!(document && audioBarOpen)) {
+    return null;
+  }
+
   const handleSpeedSelect = async (nextSpeed: number) => {
     setSpeed(nextSpeed);
     setSpeedOpen(false);
@@ -468,209 +471,208 @@ export const TtsTransportBar = () => {
     };
     setSkipRules(nextRules);
 
-    if (document) {
-      try {
-        await window.desktop.setDocumentSkipRules(
-          document.metadata.documentHash,
-          nextRules
-        );
-      } catch {
-        toast.error("Failed to save document skip rules");
-      }
+    try {
+      await window.desktop.setDocumentSkipRules(
+        document.metadata.documentHash,
+        nextRules
+      );
+    } catch {
+      toast.error("Failed to save document skip rules");
     }
   };
 
   const isPlayingActively = playback.isPlaying && !playback.isPaused;
-  const hasDoc = document !== null;
-
   const voiceLabel = activeVoice
     ? activeVoice.name
     : playback.voiceId.split(".").pop() || "Default";
 
   return (
-    <footer className="flex h-11 shrink-0 items-center gap-2 border-t border-zinc-800/90 bg-zinc-950/95 px-2.5 text-zinc-100 select-none">
-      {/* Transport controls */}
-      <div className="flex shrink-0 items-center gap-1">
-        <Button
-          aria-label="Previous sentence"
-          disabled={!hasDoc}
-          onClick={() => {
-            prevSentence();
-          }}
-          size="icon"
-          title="Previous sentence"
-          variant="ghost"
-        >
-          <SkipBack className="h-3.5 w-3.5" />
-        </Button>
-
-        <Button
-          aria-label={isPlayingActively ? "Pause reading" : "Start reading"}
-          className="h-8 w-8 rounded-full"
-          disabled={!hasDoc}
-          onClick={() => {
-            togglePlayPause();
-          }}
-          size="icon"
-          title={isPlayingActively ? "Pause (Space)" : "Play (Space)"}
-          variant="primary"
-        >
-          <PlayPauseIcon
-            isLoading={playback.isLoading}
-            isPlayingActively={isPlayingActively}
-          />
-        </Button>
-
-        <Button
-          aria-label="Next sentence"
-          disabled={!hasDoc}
-          onClick={() => {
-            nextSentence();
-          }}
-          size="icon"
-          title="Next sentence"
-          variant="ghost"
-        >
-          <SkipForward className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-
-      {/* Speed selector */}
-      <PopoverPanel
-        align="start"
-        className="w-28 p-1.5"
-        onOpenChange={setSpeedOpen}
-        open={speedOpen}
-        side="top"
-        trigger={
-          <span className="font-mono text-[11px] font-medium">
-            {formatSpeed(playback.speed)}
-          </span>
-        }
-        triggerAriaLabel="Playback speed"
-        triggerClassName="h-7 px-2"
-        triggerTitle="Playback speed"
+    <div className="pointer-events-none absolute inset-x-0 bottom-3.5 z-30 flex justify-center px-4 select-none">
+      <footer
+        aria-label="Audio playback controls"
+        className="mac-glass text-foreground pointer-events-auto flex h-11 w-full max-w-[680px] items-center gap-1.5 rounded-full border border-white/[0.12] px-2 shadow-2xl shadow-black/40"
       >
-        <div className="space-y-0.5">
-          {SPEED_OPTIONS.map((speedOption) => {
-            const active = Math.abs(playback.speed - speedOption) < 0.01;
-            return (
-              <button
-                className={cn(
-                  "flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1 font-mono text-xs transition-colors",
-                  active
-                    ? "bg-amber-400/15 font-medium text-amber-300"
-                    : "text-zinc-300 hover:bg-zinc-800"
-                )}
-                key={speedOption}
-                onClick={() => {
-                  handleSpeedSelect(speedOption);
-                }}
-                type="button"
-              >
-                <span>{formatSpeed(speedOption)}</span>
-                {active ? <Check className="h-3 w-3 text-amber-400" /> : null}
-              </button>
-            );
-          })}
+        {/* Transport controls */}
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Button
+            aria-label="Previous sentence"
+            onClick={() => {
+              prevSentence();
+            }}
+            size="icon"
+            title="Previous sentence"
+            variant="ghost"
+          >
+            <SkipBack className="h-3.5 w-3.5" />
+          </Button>
+
+          <Button
+            aria-label={isPlayingActively ? "Pause reading" : "Start reading"}
+            className="h-8 w-8 rounded-full"
+            onClick={() => {
+              togglePlayPause();
+            }}
+            size="icon"
+            title={isPlayingActively ? "Pause (Space)" : "Play (Space)"}
+            variant="primary"
+          >
+            <PlayPauseIcon
+              isLoading={playback.isLoading}
+              isPlayingActively={isPlayingActively}
+            />
+          </Button>
+
+          <Button
+            aria-label="Next sentence"
+            onClick={() => {
+              nextSentence();
+            }}
+            size="icon"
+            title="Next sentence"
+            variant="ghost"
+          >
+            <SkipForward className="h-3.5 w-3.5" />
+          </Button>
         </div>
-      </PopoverPanel>
 
-      {/* Voice picker */}
-      <PopoverPanel
-        align="start"
-        onOpenChange={setVoiceOpen}
-        open={voiceOpen}
-        side="top"
-        trigger={
-          <>
-            <Volume2 className="h-3.5 w-3.5 text-amber-400" />
-            <span className="max-w-32 truncate">{voiceLabel}</span>
-            <ChevronDown className="h-3 w-3 text-zinc-400" />
-          </>
-        }
-        triggerAriaLabel="Select TTS voice"
-        triggerClassName="h-7"
-        triggerTitle={`Voice: ${voiceLabel} (${PROVIDER_LABELS[playback.providerId]})`}
-      >
-        <VoicePickerContent
-          activeProviderId={playback.providerId}
-          activeVoiceId={playback.voiceId}
-          isRefreshing={isRefreshingVoices}
-          onRefresh={() => {
-            handleRefreshVoices();
-          }}
-          onSelectVoice={(voice) => {
-            handleVoiceSelect(voice);
-          }}
-          voices={voices}
-        />
-      </PopoverPanel>
-
-      {/* Skip rules popover */}
-      <PopoverPanel
-        align="start"
-        side="top"
-        trigger={
-          <>
-            <Filter className="h-3 w-3 text-zinc-400" />
-            <span className="hidden sm:inline">Skip Rules</span>
-            {enabledSkipCount > 0 ? (
-              <span className="rounded bg-zinc-800 px-1 font-mono text-[10px] text-zinc-300">
-                {enabledSkipCount}
-              </span>
-            ) : null}
-            <ChevronDown className="h-3 w-3 text-zinc-400" />
-          </>
-        }
-        triggerAriaLabel="Configure TTS skip rules"
-        triggerClassName="h-7"
-        triggerTitle="Configure structural skip rules"
-      >
-        <SkipRulesContent
-          hasDocument={hasDoc}
-          onChangeRule={(key, value) => {
-            handleSkipRuleChange(key, value);
-          }}
-          rules={skipRules}
-        />
-      </PopoverPanel>
-
-      {/* Listen Mode toggle */}
-      <Button
-        aria-label="Toggle Listen Mode"
-        aria-pressed={playback.listenMode}
-        className={cn(
-          "h-7",
-          playback.listenMode &&
-            "border-amber-400/45 bg-amber-400/15 text-amber-300 hover:bg-amber-400/20"
-        )}
-        onClick={() => setListenMode(!playback.listenMode)}
-        size="xs"
-        title="Listen Mode: single-click any sentence on the PDF to read from there"
-        variant="outline"
-      >
-        <Headphones className="h-3 w-3" />
-        <span className="hidden md:inline">Listen Mode</span>
-      </Button>
-
-      {/* Divider */}
-      <div className="h-4 w-px shrink-0 bg-zinc-800" />
-
-      {/* Now reading ticker / error pill */}
-      <div className="flex min-w-0 flex-1 items-center">
-        <NowReadingTicker
-          activeSectionTitle={activeSectionTitle}
-          activeSentence={activeSentence}
-          error={playback.error}
-          hasDoc={hasDoc}
-          listenMode={playback.listenMode}
-          onJumpToSentence={(pageNumber, sentenceId) =>
-            navigateToLocation(pageNumber, sentenceId, true)
+        {/* Speed selector */}
+        <PopoverPanel
+          align="start"
+          className="w-28 p-1.5"
+          onOpenChange={setSpeedOpen}
+          open={speedOpen}
+          side="top"
+          trigger={
+            <span className="font-mono text-[11px] font-medium">
+              {formatSpeed(playback.speed)}
+            </span>
           }
-          speakingExplanation={playback.speakingExplanation}
-        />
-      </div>
-    </footer>
+          triggerAriaLabel="Playback speed"
+          triggerClassName="h-7 px-2.5"
+          triggerTitle="Playback speed"
+        >
+          <div className="space-y-0.5">
+            {SPEED_OPTIONS.map((speedOption) => {
+              const active = Math.abs(playback.speed - speedOption) < 0.01;
+              return (
+                <button
+                  className={cn(
+                    "flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1 font-mono text-xs transition-colors",
+                    active
+                      ? "text-foreground bg-white/[0.12] font-medium"
+                      : "text-muted-foreground hover:text-foreground hover:bg-white/[0.06]"
+                  )}
+                  key={speedOption}
+                  onClick={() => {
+                    void handleSpeedSelect(speedOption);
+                  }}
+                  type="button"
+                >
+                  <span>{formatSpeed(speedOption)}</span>
+                  {active ? (
+                    <Check className="text-foreground h-3 w-3" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </PopoverPanel>
+
+        {/* Voice picker */}
+        <PopoverPanel
+          align="start"
+          onOpenChange={setVoiceOpen}
+          open={voiceOpen}
+          side="top"
+          trigger={
+            <>
+              <Volume2 className="text-muted-foreground h-3 w-3" />
+              <span className="max-w-24 truncate text-[11px]">
+                {voiceLabel}
+              </span>
+              <ChevronDown className="text-muted-foreground h-3 w-3" />
+            </>
+          }
+          triggerAriaLabel="Select TTS voice"
+          triggerClassName="h-7"
+          triggerTitle={`Voice: ${voiceLabel} (${PROVIDER_LABELS[playback.providerId]})`}
+        >
+          <VoicePickerContent
+            activeProviderId={playback.providerId}
+            activeVoiceId={playback.voiceId}
+            isRefreshing={isRefreshingVoices}
+            onRefresh={() => {
+              void handleRefreshVoices();
+            }}
+            onSelectVoice={(voice) => {
+              void handleVoiceSelect(voice);
+            }}
+            voices={voices}
+          />
+        </PopoverPanel>
+
+        {/* Skip rules popover */}
+        <PopoverPanel
+          align="start"
+          side="top"
+          trigger={
+            <>
+              <Filter className="text-muted-foreground h-3 w-3" />
+              {enabledSkipCount > 0 ? (
+                <span className="text-foreground/85 font-mono text-[10px]">
+                  {enabledSkipCount}
+                </span>
+              ) : null}
+            </>
+          }
+          triggerAriaLabel="Configure TTS skip rules"
+          triggerClassName="h-7 px-2"
+          triggerTitle="Configure structural skip rules"
+        >
+          <SkipRulesContent
+            hasDocument
+            onChangeRule={(key, value) => {
+              void handleSkipRuleChange(key, value);
+            }}
+            rules={skipRules}
+          />
+        </PopoverPanel>
+
+        {/* Listen Mode toggle */}
+        <button
+          aria-label="Toggle Listen Mode"
+          aria-pressed={playback.listenMode}
+          className={cn(
+            "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors",
+            playback.listenMode
+              ? "bg-warm/20 text-warm"
+              : "text-muted-foreground hover:text-foreground bg-white/[0.06] hover:bg-white/[0.1]"
+          )}
+          onClick={() => setListenMode(!playback.listenMode)}
+          title="Listen Mode: click any sentence to start reading"
+          type="button"
+        >
+          <Headphones className="h-3 w-3" />
+          <span className="hidden md:inline">Listen</span>
+        </button>
+
+        {/* Hairline separator */}
+        <div className="h-4 w-px shrink-0 bg-white/[0.1]" />
+
+        {/* Now reading ticker */}
+        <div className="flex min-w-0 flex-1 items-center pr-1">
+          <NowReadingTicker
+            activeSectionTitle={activeSectionTitle}
+            activeSentence={activeSentence}
+            error={playback.error}
+            listenMode={playback.listenMode}
+            onJumpToSentence={(pageNumber, sentenceId) =>
+              navigateToLocation(pageNumber, sentenceId, true)
+            }
+            speakingExplanation={playback.speakingExplanation}
+          />
+        </div>
+      </footer>
+    </div>
   );
 };

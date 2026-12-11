@@ -1,6 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  BookOpen,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -8,13 +7,20 @@ import {
   FolderOpen,
   Highlighter,
   ListTree,
+  PanelRightClose,
   Sparkles,
   Trash2,
   User,
-  X,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+
+import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
+import { ANNOTATION_COLOR_STYLES } from "@/components/pdf/annotation-styles";
+import { Segmented } from "@/components/ui/segmented-control";
+import { cn } from "@/lib/utils";
+import { useTtsStore } from "@/store/tts-store";
+import { useWorkspaceStore } from "@/store/workspace-store";
 
 import type {
   OutlineItem,
@@ -22,10 +28,6 @@ import type {
   RecentDocument,
   SectionNode,
 } from "../../../shared/types/document";
-import { cn } from "../../lib/cn";
-import { useTtsStore } from "../../store/tts-store";
-import { useWorkspaceStore } from "../../store/workspace-store";
-import { ANNOTATION_COLOR_STYLES } from "./annotation-styles";
 
 export type TocSidebarTab = "outline" | "notes" | "recent";
 
@@ -150,12 +152,14 @@ const OutlineTabPanel = ({
 
   if (flatRows.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-zinc-500">
-        <ListTree className="size-7 text-zinc-700" />
-        <p className="text-xs font-medium text-zinc-400">
+      <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-2 px-5 text-center">
+        <div className="flex size-9 items-center justify-center rounded-2xl bg-white/[0.05]">
+          <ListTree className="text-muted-foreground/70 size-4" />
+        </div>
+        <p className="text-foreground/80 text-xs font-medium">
           No outline available
         </p>
-        <p className="text-[11px] leading-relaxed text-zinc-500">
+        <p className="text-muted-foreground text-[11px] leading-relaxed">
           This PDF has no embedded bookmarks or detected section headings yet.
         </p>
       </div>
@@ -165,7 +169,7 @@ const OutlineTabPanel = ({
   return (
     <div
       aria-label="Document outline"
-      className="flex-1 overflow-y-auto px-1.5 py-2"
+      className="flex-1 overflow-y-auto px-2.5 py-2.5"
       ref={scrollRef}
     >
       <div
@@ -178,7 +182,7 @@ const OutlineTabPanel = ({
             return null;
           }
           const isCurrent = row.pageNumber === currentPage;
-          const indentPx = Math.min(row.depth, 5) * 14 + 4;
+          const indentPx = Math.min(row.depth, 5) * 14 + 6;
 
           return (
             <div
@@ -191,10 +195,10 @@ const OutlineTabPanel = ({
             >
               <div
                 className={cn(
-                  "flex w-full items-center gap-1 rounded-md pr-2 transition-colors",
+                  "flex w-full items-center gap-1 rounded-xl pr-2.5 transition-colors",
                   isCurrent
-                    ? "bg-amber-400/12 text-amber-200"
-                    : "text-zinc-300 hover:bg-zinc-800/80 hover:text-zinc-100"
+                    ? "text-foreground bg-white/[0.1]"
+                    : "text-muted-foreground hover:text-foreground hover:bg-white/[0.05]"
                 )}
                 style={{ paddingLeft: indentPx }}
               >
@@ -206,44 +210,52 @@ const OutlineTabPanel = ({
                         ? `Expand ${row.title}`
                         : `Collapse ${row.title}`
                     }
-                    className="flex size-5 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-700/60 hover:text-zinc-200"
+                    className="text-muted-foreground/70 hover:text-foreground flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-white/[0.08]"
                     onClick={() => {
                       toggleNode(row.id);
                     }}
                     type="button"
                   >
                     {row.isCollapsed ? (
-                      <ChevronRight className="size-3.5" />
+                      <ChevronRight className="size-3" />
                     ) : (
-                      <ChevronDown className="size-3.5" />
+                      <ChevronDown className="size-3" />
                     )}
                   </button>
                 ) : (
-                  <span className="inline-block size-5 shrink-0" />
+                  <FileText className="text-muted-foreground/50 size-3 shrink-0" />
                 )}
 
                 <button
-                  className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1.5 text-left"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 py-1.5 text-left"
                   onClick={() => {
                     onJumpToPage(row.pageNumber);
                   }}
                   title={row.title}
                   type="button"
                 >
-                  <span
-                    className={cn(
-                      "truncate text-xs",
-                      row.depth === 0 ? "font-medium" : "font-normal"
-                    )}
-                  >
-                    {row.title}
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "truncate text-xs",
+                        row.depth === 0 ? "font-medium" : "font-normal"
+                      )}
+                    >
+                      {row.title}
+                    </span>
+                    {isCurrent ? (
+                      <span
+                        aria-hidden="true"
+                        className="bg-foreground/80 size-1.5 shrink-0 rounded-full"
+                      />
+                    ) : null}
                   </span>
                   <span
                     className={cn(
-                      "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]",
+                      "shrink-0 font-mono text-[10px] tabular-nums",
                       isCurrent
-                        ? "bg-amber-400/20 text-amber-300"
-                        : "bg-zinc-800/90 text-zinc-500"
+                        ? "text-foreground/80"
+                        : "text-muted-foreground/60"
                     )}
                   >
                     {row.pageNumber}
@@ -282,13 +294,15 @@ const NotesTabPanel = ({
 
   if (sortedAnnotations.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-zinc-500">
-        <Highlighter className="size-7 text-zinc-700" />
-        <p className="text-xs font-medium text-zinc-400">
-          No highlights or notes yet
+      <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-2 px-5 text-center">
+        <div className="flex size-9 items-center justify-center rounded-2xl bg-white/[0.05]">
+          <Highlighter className="text-muted-foreground/70 size-4" />
+        </div>
+        <p className="text-foreground/80 text-xs font-medium">
+          No highlights yet
         </p>
-        <p className="text-[11px] leading-relaxed text-zinc-500">
-          Select any text in the PDF to highlight it, or ask the AI companion to
+        <p className="text-muted-foreground text-[11px] leading-relaxed">
+          Select text in the PDF to highlight it, or ask the AI companion to
           annotate key passages.
         </p>
       </div>
@@ -296,33 +310,33 @@ const NotesTabPanel = ({
   }
 
   return (
-    <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
+    <div className="flex-1 space-y-2 overflow-y-auto p-3">
       {sortedAnnotations.map((annotation) => {
         const style = ANNOTATION_COLOR_STYLES[annotation.color];
 
         return (
           <div
-            className="group rounded-lg border border-zinc-800/90 bg-zinc-900/60 p-2.5 transition-colors hover:border-zinc-700 hover:bg-zinc-900"
+            className="group rounded-xl bg-white/[0.045] p-3 transition-colors hover:bg-white/[0.075]"
             key={annotation.id}
           >
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <button
-                className="flex items-center gap-1.5 text-left"
+                className="flex cursor-pointer items-center gap-1.5 text-left"
                 onClick={() => {
                   onJumpToAnnotation(annotation);
                 }}
                 type="button"
               >
-                <span className={cn("size-2.5 rounded-full", style.dot)} />
-                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                <span className={cn("size-2 rounded-full", style.dot)} />
+                <span className="text-foreground/85 rounded-md bg-white/[0.07] px-1.5 py-0.5 font-mono text-[10px]">
                   p. {annotation.pageNumber}
                 </span>
                 <span
                   className={cn(
-                    "inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[10px] font-medium",
+                    "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
                     annotation.author === "agent"
-                      ? "border-violet-500/30 bg-violet-500/15 text-violet-300"
-                      : "border-zinc-700 bg-zinc-800/90 text-zinc-300"
+                      ? "bg-brand/15 text-brand"
+                      : "text-muted-foreground bg-white/[0.07]"
                   )}
                 >
                   {annotation.author === "agent" ? (
@@ -330,25 +344,25 @@ const NotesTabPanel = ({
                   ) : (
                     <User className="size-2.5" />
                   )}
-                  {annotation.author === "agent" ? "AI" : "User"}
+                  {annotation.author === "agent" ? "AI" : "You"}
                 </span>
               </button>
 
               <button
                 aria-label={`Delete note on page ${annotation.pageNumber}`}
-                className="inline-flex size-6 items-center justify-center rounded-md text-zinc-500 opacity-0 transition-all group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-400 focus-visible:opacity-100"
+                className="text-muted-foreground hover:bg-negative/15 hover:text-negative inline-flex size-6 cursor-pointer items-center justify-center rounded-lg opacity-0 transition-all group-hover:opacity-100 focus-visible:opacity-100"
                 onClick={() => {
                   onDeleteAnnotation(annotation);
                 }}
                 title="Delete highlight"
                 type="button"
               >
-                <Trash2 className="size-3.5" />
+                <Trash2 className="size-3" />
               </button>
             </div>
 
             <button
-              className="block w-full text-left"
+              className="block w-full cursor-pointer text-left"
               onClick={() => {
                 onJumpToAnnotation(annotation);
               }}
@@ -357,18 +371,18 @@ const NotesTabPanel = ({
               {annotation.quote ? (
                 <p
                   className={cn(
-                    "line-clamp-3 border-l-2 pl-2 text-[11px] leading-snug text-zinc-400 italic",
+                    "text-muted-foreground line-clamp-3 border-l-2 pl-2 text-[11px] leading-snug italic",
                     style.border
                   )}
                 >
-                  &ldquo;{annotation.quote}&rdquo;
+                  “{annotation.quote}”
                 </p>
               ) : null}
 
               {annotation.note ? (
                 <p
                   className={cn(
-                    "text-xs leading-relaxed text-zinc-200",
+                    "text-foreground/90 text-xs leading-relaxed",
                     annotation.quote ? "mt-1.5" : ""
                   )}
                 >
@@ -398,12 +412,14 @@ const RecentTabPanel = ({
 }: RecentTabPanelProps) => {
   if (recentDocuments.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center text-zinc-500">
-        <Clock className="size-7 text-zinc-700" />
-        <p className="text-xs font-medium text-zinc-400">No recent PDFs</p>
+      <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-3 px-5 text-center">
+        <div className="flex size-9 items-center justify-center rounded-2xl bg-white/[0.05]">
+          <Clock className="text-muted-foreground/70 size-4" />
+        </div>
+        <p className="text-foreground/80 text-xs font-medium">No recent PDFs</p>
         {onOpenFilePicker ? (
           <button
-            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800/80 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-amber-400/50 hover:bg-zinc-800"
+            className="text-foreground inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-white/[0.14]"
             onClick={() => {
               void onOpenFilePicker();
             }}
@@ -418,7 +434,7 @@ const RecentTabPanel = ({
   }
 
   return (
-    <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
+    <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
       {recentDocuments.map((doc) => {
         const isActive = doc.documentHash === activeDocumentHash;
         const progressPercent =
@@ -429,10 +445,10 @@ const RecentTabPanel = ({
         return (
           <button
             className={cn(
-              "block w-full rounded-lg border p-2.5 text-left transition-colors",
+              "block w-full cursor-pointer rounded-xl p-2.5 text-left transition-colors",
               isActive
-                ? "border-amber-400/40 bg-amber-400/10"
-                : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700 hover:bg-zinc-900"
+                ? "bg-white/[0.1] ring-1 ring-white/[0.12]"
+                : "bg-white/[0.035] hover:bg-white/[0.075]"
             )}
             key={doc.documentHash}
             onClick={() => {
@@ -444,30 +460,30 @@ const RecentTabPanel = ({
               <FileText
                 className={cn(
                   "mt-0.5 size-3.5 shrink-0",
-                  isActive ? "text-amber-300" : "text-zinc-500"
+                  isActive ? "text-foreground" : "text-muted-foreground/70"
                 )}
               />
               <div className="min-w-0 flex-1">
                 <p
                   className={cn(
                     "truncate text-xs font-medium",
-                    isActive ? "text-amber-100" : "text-zinc-200"
+                    isActive ? "text-foreground" : "text-foreground/85"
                   )}
                   title={doc.title}
                 >
                   {doc.title}
                 </p>
-                <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-zinc-500">
+                <div className="text-muted-foreground mt-1 flex items-center justify-between gap-2 text-[10px]">
                   <span className="font-mono">
                     p. {doc.lastPage} / {doc.pageCount}
                   </span>
                   <span>{formatRelativeTime(doc.lastOpenedAt)}</span>
                 </div>
-                <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-zinc-800">
+                <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
                   <div
                     className={cn(
                       "h-full rounded-full transition-all",
-                      isActive ? "bg-amber-400" : "bg-zinc-600"
+                      isActive ? "bg-foreground/80" : "bg-muted-foreground/50"
                     )}
                     style={{ width: `${progressPercent}%` }}
                   />
@@ -540,81 +556,63 @@ export const TocSidebar = ({
     }
   };
 
-  const tabs: readonly {
-    count?: number;
-    id: TocSidebarTab;
-    label: string;
-  }[] = [
-    { id: "outline", label: "Outline" },
-    { count: annotations.length, id: "notes", label: "Notes" },
-    { count: recentDocuments.length, id: "recent", label: "Recent" },
-  ];
+  let headerSubtitle = `${recentDocuments.length} recent ${recentDocuments.length === 1 ? "file" : "files"}`;
+  if (activeTab === "outline") {
+    headerSubtitle = `${outlineItems.length} ${outlineItems.length === 1 ? "section" : "sections"}`;
+  } else if (activeTab === "notes") {
+    headerSubtitle = `${annotations.length} ${annotations.length === 1 ? "note" : "notes"}`;
+  }
 
   return (
     <aside
-      aria-label="Document navigation sidebar"
+      aria-label="Document inspector sidebar"
       className={cn(
-        "flex h-full w-64 shrink-0 flex-col border-r border-zinc-800/90 bg-zinc-950 text-zinc-100 select-none",
+        "mac-sidebar text-foreground flex h-full w-full flex-col select-none",
         className
       )}
     >
-      <div className="flex items-center justify-between border-b border-zinc-800/90 px-3 py-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
-          <BookOpen className="size-3.5 text-amber-400" />
-          <span>Library</span>
+      {/* Clean macOS inspector header */}
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-4 pt-3.5 pb-3 [app-region:drag]">
+        <div className="min-w-0 flex-1 [app-region:no-drag]">
+          <h2 className="text-foreground truncate text-[13px] font-semibold tracking-tight">
+            {document ? document.metadata.title : "Library"}
+          </h2>
+          <p className="text-muted-foreground truncate text-[11px]">
+            {headerSubtitle}
+          </p>
         </div>
-        <button
-          aria-label="Close sidebar"
-          className="inline-flex size-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
-          onClick={() => {
-            setTocOpen(false);
-          }}
-          title="Close sidebar"
-          type="button"
-        >
-          <X className="size-3.5" />
-        </button>
-      </div>
 
-      <div
-        aria-label="Sidebar sections"
-        className="grid grid-cols-3 gap-1 border-b border-zinc-800/90 bg-zinc-900/50 p-1.5"
-        role="tablist"
-      >
-        {tabs.map((tab) => {
-          const isSelected = activeTab === tab.id;
-          return (
-            <button
-              aria-selected={isSelected}
-              className={cn(
-                "flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
-                isSelected
-                  ? "bg-zinc-800 text-zinc-100 shadow-xs"
-                  : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200"
-              )}
-              key={tab.id}
-              onClick={() => {
-                setActiveTab(tab.id);
-              }}
-              role="tab"
-              type="button"
-            >
-              <span>{tab.label}</span>
-              {tab.count !== undefined && tab.count > 0 ? (
-                <span
-                  className={cn(
-                    "rounded-full px-1 font-mono text-[9px]",
-                    isSelected
-                      ? "bg-amber-400/20 text-amber-300"
-                      : "bg-zinc-800 text-zinc-500"
-                  )}
-                >
-                  {tab.count}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
+        <div className="shrink-0 [app-region:no-drag]">
+          <TooltipIconButton
+            className="text-muted-foreground hover:text-foreground size-7 rounded-lg hover:bg-white/[0.07]"
+            onClick={() => setTocOpen(false)}
+            tooltip="Hide Inspector"
+          >
+            <PanelRightClose className="size-3.5" />
+          </TooltipIconButton>
+        </div>
+      </header>
+
+      {/* TuffUI spring-animated Segmented tab switcher */}
+      <div className="shrink-0 border-b border-white/[0.06] px-3 py-2.5">
+        <Segmented
+          fullWidth
+          label="Inspector sections"
+          onValueChange={setActiveTab}
+          options={[
+            { label: "Outline", value: "outline" as const },
+            {
+              label:
+                annotations.length > 0
+                  ? `Notes (${annotations.length})`
+                  : "Notes",
+              value: "notes" as const,
+            },
+            { label: "Recent", value: "recent" as const },
+          ]}
+          size="xs"
+          value={activeTab}
+        />
       </div>
 
       {activeTab === "outline" ? (

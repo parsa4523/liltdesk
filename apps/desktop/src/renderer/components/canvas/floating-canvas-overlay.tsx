@@ -79,7 +79,7 @@ export const FloatingCanvasOverlay = ({
         minHeight={MIN_FLOAT_HEIGHT}
         minWidth={MIN_FLOAT_WIDTH}
       >
-        <div className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-zinc-600/60 bg-zinc-950/95 shadow-2xl ring-1 ring-white/10 backdrop-blur-md">
+        <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#18181b]/95 shadow-2xl shadow-black/50 backdrop-blur-2xl">
           <ConceptCanvas
             dragHandleClassName={DRAG_HANDLE_CLASS}
             onNavigatePdf={onNavigatePdf}

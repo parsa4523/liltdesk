@@ -16,13 +16,16 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { Kbd } from "@/components/ui/key-hint";
+import { Badge } from "@/components/ui/primitives";
+import { Segmented } from "@/components/ui/segmented-control";
+
 import type { SearchMode, SearchResultChunk } from "../../../shared/types/ai";
 import type { OutlineItem } from "../../../shared/types/document";
 import { cn } from "../../lib/cn";
 import { useCanvasStore } from "../../store/canvas-store";
 import { useTtsStore } from "../../store/tts-store";
 import { useWorkspaceStore } from "../../store/workspace-store";
-import { Badge } from "../ui/primitives";
 
 const PAGE_NUMBER_REGEX = /^\d+$/u;
 const WHITESPACE_SPLIT_REGEX = /\s+/u;
@@ -89,10 +92,10 @@ const truncateSnippet = (text: string, maxLength = 150): string => {
 };
 
 const ITEM_CLASS =
-  "flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-xs text-zinc-200 transition-colors aria-selected:bg-amber-400/15 aria-selected:text-amber-100 data-[selected=true]:bg-amber-400/15 data-[selected=true]:text-amber-100";
+  "flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-xs text-foreground/90 transition-colors aria-selected:bg-white/[0.1] aria-selected:text-foreground data-[selected=true]:bg-white/[0.1] data-[selected=true]:text-foreground";
 
 const GROUP_HEADING_CLASS =
-  "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-zinc-500 [&_[cmdk-group-heading]]:uppercase";
+  "[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase";
 
 interface WorkspaceActionItem {
   id: string;
@@ -364,8 +367,8 @@ export const CommandPalette = ({ onOpenFilePath }: CommandPaletteProps) => {
   return (
     <Dialog.Root onOpenChange={(nextOpen) => setOpen(nextOpen)} open={open}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <Dialog.Popup className="fixed top-[14%] left-1/2 z-50 w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl shadow-black/80 transition-all duration-150 focus:outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <Dialog.Popup className="text-foreground fixed top-[14%] left-1/2 z-50 w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-[1.25rem] border border-white/[0.1] bg-[#1a1a1e]/95 shadow-2xl shadow-black/75 backdrop-blur-2xl transition-all duration-150 focus:outline-none data-ending-style:scale-96 data-ending-style:opacity-0 data-starting-style:scale-96 data-starting-style:opacity-0">
           <Dialog.Title className="sr-only">
             Command Palette and Document Search
           </Dialog.Title>
@@ -376,15 +379,15 @@ export const CommandPalette = ({ onOpenFilePath }: CommandPaletteProps) => {
             shouldFilter={false}
           >
             {/* Search Input Header */}
-            <div className="flex items-center gap-2 border-b border-zinc-800/90 bg-zinc-900/50 px-3.5 py-2.5">
+            <div className="flex items-center gap-2.5 border-b border-white/[0.07] bg-white/[0.02] px-4 py-3">
               {isSearching ? (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-400" />
+                <Loader2 className="text-foreground/80 h-4 w-4 shrink-0 animate-spin" />
               ) : (
-                <Search className="h-4 w-4 shrink-0 text-zinc-400" />
+                <Search className="text-muted-foreground h-4 w-4 shrink-0" />
               )}
               <Command.Input
                 autoFocus
-                className="w-full bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                className="text-foreground placeholder:text-muted-foreground/75 w-full bg-transparent text-sm focus:outline-none"
                 onValueChange={setQuery}
                 placeholder={
                   document
@@ -394,36 +397,19 @@ export const CommandPalette = ({ onOpenFilePath }: CommandPaletteProps) => {
                 value={query}
               />
               {document ? (
-                <div className="flex shrink-0 items-center rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-[10px]">
-                  <button
-                    className={cn(
-                      "cursor-pointer rounded px-1.5 py-0.5 transition-colors",
-                      searchMode === "hybrid"
-                        ? "bg-amber-400/20 font-medium text-amber-300"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    )}
-                    onClick={() => setSearchMode("hybrid")}
-                    type="button"
-                  >
-                    Hybrid
-                  </button>
-                  <button
-                    className={cn(
-                      "cursor-pointer rounded px-1.5 py-0.5 transition-colors",
-                      searchMode === "lexical"
-                        ? "bg-amber-400/20 font-medium text-amber-300"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    )}
-                    onClick={() => setSearchMode("lexical")}
-                    type="button"
-                  >
-                    Lexical
-                  </button>
-                </div>
+                <Segmented
+                  className="shrink-0"
+                  label="Search mode"
+                  onValueChange={(next) => setSearchMode(next)}
+                  options={[
+                    { label: "Hybrid", value: "hybrid" as const },
+                    { label: "Lexical", value: "lexical" as const },
+                  ]}
+                  size="xs"
+                  value={searchMode}
+                />
               ) : null}
-              <kbd className="hidden shrink-0 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline">
-                ESC
-              </kbd>
+              <Kbd className="hidden sm:inline-flex">Esc</Kbd>
             </div>
 
             {/* Results List */}

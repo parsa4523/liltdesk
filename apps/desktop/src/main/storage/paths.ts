@@ -80,6 +80,7 @@ export class AppPaths {
   readonly modelsDir: string;
   readonly ttsModelsDir: string;
   readonly embeddingModelsDir: string;
+  readonly layoutModelsDir: string;
   readonly ocrModelsDir: string;
   readonly libraryDbFile: string;
   readonly docsDir: string;
@@ -94,6 +95,7 @@ export class AppPaths {
     this.modelsDir = path.join(this.userDataDir, "models");
     this.ttsModelsDir = path.join(this.modelsDir, "tts");
     this.embeddingModelsDir = path.join(this.modelsDir, "embeddings");
+    this.layoutModelsDir = path.join(this.modelsDir, "layout");
     this.ocrModelsDir = path.join(this.modelsDir, "ocr");
     this.libraryDbFile = path.join(this.userDataDir, "library.sqlite");
     this.docsDir = path.join(this.userDataDir, "docs");
@@ -105,6 +107,7 @@ export class AppPaths {
     ensureDir(this.modelsDir);
     ensureDir(this.ttsModelsDir);
     ensureDir(this.embeddingModelsDir);
+    ensureDir(this.layoutModelsDir);
     ensureDir(this.ocrModelsDir);
     ensureDir(this.docsDir);
   }

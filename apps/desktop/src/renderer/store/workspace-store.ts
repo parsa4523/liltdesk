@@ -63,6 +63,7 @@ export interface WorkspaceStoreState {
   // Panel / Modal visibility
   tocOpen: boolean;
   aiPanelOpen: boolean;
+  audioBarOpen: boolean;
   settingsOpen: boolean;
   commandPaletteOpen: boolean;
   exportDialogOpen: boolean;
@@ -95,6 +96,8 @@ export interface WorkspaceStoreState {
   toggleToc: () => void;
   setAiPanelOpen: (open: boolean) => void;
   toggleAiPanel: () => void;
+  setAudioBarOpen: (open: boolean) => void;
+  toggleAudioBar: () => void;
   setSettingsOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setExportDialogOpen: (open: boolean) => void;
@@ -127,6 +130,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     })),
   aiPanelOpen: true,
   annotations: [],
+  audioBarOpen: true,
   buildReadingContextSnapshot: (extras) => {
     const state = get();
     const doc = state.document;
@@ -197,6 +201,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   selection: null,
   setAiPanelOpen: (aiPanelOpen) => set({ aiPanelOpen }),
   setAnnotations: (annotations) => set({ annotations }),
+  setAudioBarOpen: (audioBarOpen) => set({ audioBarOpen }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setCurrentPage: (currentPage) => set({ currentPage }),
   setDiscoveredLocalModels: (discoveredLocalModels) =>
@@ -226,8 +231,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   setZoom: (zoom) => set({ zoom: Math.max(0.5, Math.min(3, zoom)) }),
   settings: DEFAULT_APP_SETTINGS,
   settingsOpen: false,
-  tocOpen: false,
+  tocOpen: true,
   toggleAiPanel: () => set((state) => ({ aiPanelOpen: !state.aiPanelOpen })),
+  toggleAudioBar: () => set((state) => ({ audioBarOpen: !state.audioBarOpen })),
   toggleToc: () => set((state) => ({ tocOpen: !state.tocOpen })),
   updateParsedDocument: (doc) => set({ document: doc }),
   viewportController: null,

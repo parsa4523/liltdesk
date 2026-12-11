@@ -1,17 +1,13 @@
 import type { ToolCallMessagePartProps } from "@assistant-ui/react";
 import {
-  AlertCircle,
+  ArrowUpRight,
   BookOpen,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Compass,
   Eye,
   FileText,
   Highlighter,
   Layers,
   ListTree,
-  Loader2,
   Navigation,
   Search,
   Sparkles,
@@ -19,16 +15,18 @@ import {
   Wrench,
 } from "lucide-react";
 import type { ComponentType } from "react";
-import { useState } from "react";
+
+import { ToolCallBlock } from "@/components/ui/tool-call-block";
+import type { ToolBlockStatus } from "@/components/ui/tool-call-block";
+import { cn } from "@/lib/utils";
+import { useCanvasStore } from "@/store/canvas-store";
+import { useWorkspaceStore } from "@/store/workspace-store";
 
 import type {
   ChatToolCallState,
   SearchResultChunk,
 } from "../../../shared/types/ai";
 import type { AnnotationColor } from "../../../shared/types/document";
-import { cn } from "../../lib/cn";
-import { useCanvasStore } from "../../store/canvas-store";
-import { useWorkspaceStore } from "../../store/workspace-store";
 
 interface ToolVisualMeta {
   label: string;
@@ -58,11 +56,11 @@ const TOOL_METADATA: Record<string, ToolVisualMeta> = {
   },
   get_document_outline: {
     icon: ListTree,
-    label: "Read Document Outline",
+    label: "Scanning Document Outline",
   },
   get_reading_context: {
     icon: Compass,
-    label: "Read Live Context",
+    label: "Reading Live Context",
   },
   inspect_page_visual: {
     icon: Eye,
@@ -74,15 +72,15 @@ const TOOL_METADATA: Record<string, ToolVisualMeta> = {
   },
   read_pages: {
     icon: BookOpen,
-    label: "Read Pages",
+    label: "Reading Pages",
   },
   read_section: {
     icon: FileText,
-    label: "Read Section",
+    label: "Reading Section",
   },
   search_document: {
     icon: Search,
-    label: "Search Document",
+    label: "Searching Document",
   },
 };
 
@@ -146,11 +144,10 @@ const formatToolSubtitle = (
   switch (toolName) {
     case "search_document": {
       const query = asString(args.query);
-      const mode = asString(args.mode);
       if (!query) {
         return null;
       }
-      return mode ? `"${query}" (${mode})` : `"${query}"`;
+      return `"${query}"`;
     }
     case "read_pages": {
       const start = asNumber(args.startPage);
@@ -211,44 +208,41 @@ const handleOpenCanvas = (): void => {
   useCanvasStore.getState().openCanvas(preferredRevealMode);
 };
 
-interface CanvasToolExtrasProps {
-  toolCall: ChatToolCallState;
-}
-
-const CanvasToolExtras = ({ toolCall }: CanvasToolExtrasProps) => {
+const CanvasToolExtras = ({ toolCall }: { toolCall: ChatToolCallState }) => {
   const anchorPage = asNumber(toolCall.args.anchorPage);
 
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 px-2.5 pb-2">
+    <div className="flex flex-wrap items-center gap-1.5 pl-7">
       <button
-        className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25 hover:text-white"
+        className="text-foreground/90 inline-flex cursor-pointer items-center gap-1 rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-white/[0.14]"
         onClick={handleOpenCanvas}
         type="button"
       >
-        <Layers className="h-3 w-3" />
-        <span>Open Canvas ↗</span>
+        <Layers className="size-3" />
+        <span>Open Canvas</span>
+        <ArrowUpRight className="text-muted-foreground size-3" />
       </button>
 
       {anchorPage === undefined ? null : (
         <button
-          className="inline-flex items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-800/70 px-1.5 py-0.5 text-[11px] text-zinc-300 transition-colors hover:border-amber-500/50 hover:text-amber-200"
+          className="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] transition-colors hover:bg-white/[0.1]"
           onClick={() =>
             useWorkspaceStore.getState().navigateToLocation(anchorPage)
           }
           type="button"
         >
-          <span>Anchored p. {anchorPage}</span>
+          <span>p. {anchorPage}</span>
         </button>
       )}
     </div>
   );
 };
 
-interface VisualInspectionExtrasProps {
+const VisualInspectionExtras = ({
+  toolCall,
+}: {
   toolCall: ChatToolCallState;
-}
-
-const VisualInspectionExtras = ({ toolCall }: VisualInspectionExtrasProps) => {
+}) => {
   const result = isRecord(toolCall.result) ? toolCall.result : null;
   const pageNumber =
     asNumber(result?.pageNumber) ?? asNumber(toolCall.args.pageNumber);
@@ -260,29 +254,30 @@ const VisualInspectionExtras = ({ toolCall }: VisualInspectionExtrasProps) => {
   }
 
   return (
-    <div className="space-y-1.5 px-2.5 pb-2">
+    <div className="space-y-1.5 pl-7">
       {warning ? (
-        <p className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
+        <p className="bg-warning/10 text-warning rounded-lg px-2.5 py-1.5 text-[11px]">
           {warning}
         </p>
       ) : null}
 
       {thumbnailBase64 ? (
-        <div className="relative overflow-hidden rounded-md border border-zinc-700/80 bg-zinc-950">
+        <div className="relative overflow-hidden rounded-xl border border-white/[0.08] bg-black/40">
           <img
             alt={`PDF page ${pageNumber ?? ""} visual crop`}
-            className="max-h-40 w-full object-contain"
+            className="max-h-36 w-full object-contain"
             src={toImageDataUrl(thumbnailBase64)}
           />
           {pageNumber === undefined ? null : (
             <button
-              className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-full border border-zinc-600/80 bg-zinc-900/90 px-2 py-0.5 text-[10px] font-medium text-sky-200 shadow hover:border-sky-400 hover:text-white"
+              className="text-foreground absolute right-2 bottom-2 inline-flex cursor-pointer items-center gap-1 rounded-full bg-black/75 px-2.5 py-0.5 text-[10px] font-medium backdrop-blur-md transition-colors hover:bg-black/90"
               onClick={() =>
                 useWorkspaceStore.getState().navigateToLocation(pageNumber)
               }
               type="button"
             >
-              <span>Jump to p. {pageNumber} ↗</span>
+              <span>p. {pageNumber}</span>
+              <ArrowUpRight className="size-2.5" />
             </button>
           )}
         </div>
@@ -291,21 +286,17 @@ const VisualInspectionExtras = ({ toolCall }: VisualInspectionExtrasProps) => {
   );
 };
 
-interface SearchHitsExtrasProps {
-  toolCall: ChatToolCallState;
-}
-
-const SearchHitsExtras = ({ toolCall }: SearchHitsExtrasProps) => {
+const SearchHitsExtras = ({ toolCall }: { toolCall: ChatToolCallState }) => {
   const hits = extractSearchHits(toolCall.result);
   if (hits.length === 0) {
     return null;
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2">
-      {hits.slice(0, 8).map((hit) => (
+    <div className="ml-2.5 flex flex-wrap items-center gap-1.5 border-l border-white/[0.08] pl-3">
+      {hits.slice(0, 6).map((hit) => (
         <button
-          className="inline-flex items-center gap-1 rounded-full border border-zinc-700/80 bg-zinc-800/80 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition-colors hover:border-sky-500/50 hover:bg-sky-500/15 hover:text-sky-200"
+          className="text-foreground/85 hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-md bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-white/[0.12]"
           key={hit.chunkId}
           onClick={() =>
             useWorkspaceStore
@@ -315,11 +306,11 @@ const SearchHitsExtras = ({ toolCall }: SearchHitsExtrasProps) => {
           title={`${hit.sectionPath || "Passage"}: ${hit.text.slice(0, 140)}`}
           type="button"
         >
-          <span>p. {hit.pageStart}</span>
+          <span className="text-muted-foreground font-mono text-[10px]">
+            p.{hit.pageStart}
+          </span>
           {hit.sectionPath ? (
-            <span className="max-w-[90px] truncate text-zinc-400">
-              · {hit.sectionPath}
-            </span>
+            <span className="max-w-[110px] truncate">{hit.sectionPath}</span>
           ) : null}
         </button>
       ))}
@@ -327,11 +318,11 @@ const SearchHitsExtras = ({ toolCall }: SearchHitsExtrasProps) => {
   );
 };
 
-interface AnnotationToolExtrasProps {
+const AnnotationToolExtras = ({
+  toolCall,
+}: {
   toolCall: ChatToolCallState;
-}
-
-const AnnotationToolExtras = ({ toolCall }: AnnotationToolExtrasProps) => {
+}) => {
   const result = isRecord(toolCall.result) ? toolCall.result : null;
   const annotation = isRecord(result?.annotation) ? result.annotation : null;
   const pageNumber =
@@ -350,26 +341,29 @@ const AnnotationToolExtras = ({ toolCall }: AnnotationToolExtrasProps) => {
       : extractStringArray(toolCall.args.sentenceIds);
 
   return (
-    <div className="flex flex-wrap items-center gap-2 px-2.5 pb-2 text-[11px] text-zinc-300">
+    <div className="text-muted-foreground flex flex-wrap items-center gap-2 pl-7 text-[11px]">
       <span className="inline-flex items-center gap-1.5">
         <span
           className={cn(
-            "inline-block h-2.5 w-2.5 rounded-full",
+            "inline-block size-2 rounded-full",
             ANNOTATION_DOT_CLASSES[color]
           )}
         />
-        <span className="text-zinc-400 capitalize">{color}</span>
+        <span className="capitalize">{color}</span>
       </span>
 
       {note ? (
-        <span className="max-w-[180px] truncate text-zinc-300" title={note}>
+        <span
+          className="text-foreground/80 max-w-[160px] truncate"
+          title={note}
+        >
           “{note}”
         </span>
       ) : null}
 
       {pageNumber === undefined ? null : (
         <button
-          className="inline-flex items-center gap-1 rounded border border-zinc-700/80 bg-zinc-800/80 px-1.5 py-0.5 text-[10px] font-medium text-sky-200 hover:border-sky-500/50 hover:bg-sky-500/15"
+          className="text-foreground/85 inline-flex cursor-pointer items-center gap-0.5 rounded-md bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium transition-colors hover:bg-white/[0.12]"
           onClick={() =>
             useWorkspaceStore
               .getState()
@@ -377,18 +371,15 @@ const AnnotationToolExtras = ({ toolCall }: AnnotationToolExtrasProps) => {
           }
           type="button"
         >
-          <span>Jump to p. {pageNumber} ↗</span>
+          <span>p. {pageNumber}</span>
+          <ArrowUpRight className="size-2.5" />
         </button>
       )}
     </div>
   );
 };
 
-interface NavigateToolExtrasProps {
-  toolCall: ChatToolCallState;
-}
-
-const NavigateToolExtras = ({ toolCall }: NavigateToolExtrasProps) => {
+const NavigateToolExtras = ({ toolCall }: { toolCall: ChatToolCallState }) => {
   const pageNumber = asNumber(toolCall.args.pageNumber);
   const sentenceId = asString(toolCall.args.sentenceId);
   if (pageNumber === undefined) {
@@ -396,9 +387,9 @@ const NavigateToolExtras = ({ toolCall }: NavigateToolExtrasProps) => {
   }
 
   return (
-    <div className="px-2.5 pb-2">
+    <div className="pl-7">
       <button
-        className="inline-flex items-center gap-1 rounded border border-zinc-700/80 bg-zinc-800/80 px-2 py-0.5 text-[10px] font-medium text-sky-200 hover:border-sky-500/50 hover:bg-sky-500/15"
+        className="text-foreground/85 inline-flex cursor-pointer items-center gap-1 rounded-md bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium transition-colors hover:bg-white/[0.12]"
         onClick={() =>
           useWorkspaceStore
             .getState()
@@ -406,39 +397,23 @@ const NavigateToolExtras = ({ toolCall }: NavigateToolExtrasProps) => {
         }
         type="button"
       >
-        <span>Jump to p. {pageNumber} ↗</span>
+        <span>Jump to p. {pageNumber}</span>
+        <ArrowUpRight className="size-2.5" />
       </button>
     </div>
   );
 };
 
-const ToolStatusBadge = ({
-  status,
-}: {
-  status: ChatToolCallState["status"];
-}) => {
+const mapToBlockStatus = (
+  status: ChatToolCallState["status"]
+): ToolBlockStatus => {
   if (status === "running") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
-        <Loader2 className="h-2.5 w-2.5 animate-spin" />
-        Running...
-      </span>
-    );
+    return "running";
   }
   if (status === "error") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
-        <AlertCircle className="h-2.5 w-2.5" />
-        Error
-      </span>
-    );
+    return "error";
   }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-      <CheckCircle2 className="h-2.5 w-2.5" />
-      Done
-    </span>
-  );
+  return "success";
 };
 
 export interface ToolCallCardProps {
@@ -446,94 +421,51 @@ export interface ToolCallCardProps {
 }
 
 export const ToolCallCard = ({ toolCall }: ToolCallCardProps) => {
-  const [expanded, setExpanded] = useState(false);
-
   const meta = TOOL_METADATA[toolCall.toolName] ?? {
     icon: Wrench,
     label: toolCall.toolName,
   };
-  const Icon = meta.icon;
   const subtitle = formatToolSubtitle(toolCall.toolName, toolCall.args);
 
   const isCanvasWrite =
     toolCall.toolName === "canvas_create_from_mermaid" ||
     toolCall.toolName === "canvas_upsert_elements";
 
+  let extras = null;
+  if (isCanvasWrite) {
+    extras = <CanvasToolExtras toolCall={toolCall} />;
+  } else if (
+    toolCall.toolName === "inspect_page_visual" &&
+    toolCall.status === "complete"
+  ) {
+    extras = <VisualInspectionExtras toolCall={toolCall} />;
+  } else if (
+    toolCall.toolName === "search_document" &&
+    toolCall.status === "complete"
+  ) {
+    extras = <SearchHitsExtras toolCall={toolCall} />;
+  } else if (toolCall.toolName === "create_pdf_annotation") {
+    extras = <AnnotationToolExtras toolCall={toolCall} />;
+  } else if (toolCall.toolName === "navigate_to_location") {
+    extras = <NavigateToolExtras toolCall={toolCall} />;
+  }
+
   return (
-    <div className="my-1.5 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/80 text-xs">
-      <button
-        aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-zinc-800/60"
-        onClick={() => setExpanded((prev) => !prev)}
-        type="button"
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          {expanded ? (
-            <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
-          ) : (
-            <ChevronRight className="h-3 w-3 shrink-0 text-zinc-500" />
-          )}
-          <Icon className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <span className="truncate font-medium text-zinc-200">
-            {meta.label}
-          </span>
-          {subtitle ? (
-            <span className="max-w-[160px] truncate text-[11px] text-zinc-400">
-              {subtitle}
-            </span>
-          ) : null}
-        </span>
-
-        <span className="shrink-0">
-          <ToolStatusBadge status={toolCall.status} />
-        </span>
-      </button>
-
-      {isCanvasWrite ? <CanvasToolExtras toolCall={toolCall} /> : null}
-      {toolCall.toolName === "inspect_page_visual" &&
-      toolCall.status === "complete" ? (
-        <VisualInspectionExtras toolCall={toolCall} />
-      ) : null}
-      {toolCall.toolName === "search_document" &&
-      toolCall.status === "complete" ? (
-        <SearchHitsExtras toolCall={toolCall} />
-      ) : null}
-      {toolCall.toolName === "create_pdf_annotation" ? (
-        <AnnotationToolExtras toolCall={toolCall} />
-      ) : null}
-      {toolCall.toolName === "navigate_to_location" ? (
-        <NavigateToolExtras toolCall={toolCall} />
-      ) : null}
-
-      {toolCall.error ? (
-        <p className="px-2.5 pb-2 text-[11px] text-rose-300">
-          {toolCall.error}
-        </p>
-      ) : null}
-
-      {expanded ? (
-        <div className="space-y-2 border-t border-zinc-800/90 bg-zinc-950/80 px-2.5 py-2 font-mono text-[10px] text-zinc-400">
-          <div>
-            <div className="mb-0.5 text-[9px] font-semibold tracking-wider text-zinc-500 uppercase">
-              Arguments
-            </div>
-            <pre className="max-h-40 overflow-auto rounded bg-zinc-900/90 p-1.5 break-all whitespace-pre-wrap text-zinc-300">
-              {JSON.stringify(sanitizeForInspector(toolCall.args), null, 2)}
-            </pre>
-          </div>
-          {toolCall.result === undefined ? null : (
-            <div>
-              <div className="mb-0.5 text-[9px] font-semibold tracking-wider text-zinc-500 uppercase">
-                Result
-              </div>
-              <pre className="max-h-48 overflow-auto rounded bg-zinc-900/90 p-1.5 break-all whitespace-pre-wrap text-zinc-300">
-                {JSON.stringify(sanitizeForInspector(toolCall.result), null, 2)}
-              </pre>
-            </div>
-          )}
-        </div>
-      ) : null}
-    </div>
+    <ToolCallBlock
+      args={sanitizeForInspector(toolCall.args) as Record<string, unknown>}
+      error={toolCall.error}
+      extras={extras}
+      icon={meta.icon}
+      id={toolCall.toolCallId}
+      label={meta.label}
+      result={
+        toolCall.result === undefined
+          ? undefined
+          : sanitizeForInspector(toolCall.result)
+      }
+      status={mapToBlockStatus(toolCall.status)}
+      subtitle={subtitle}
+    />
   );
 };
 
@@ -567,7 +499,7 @@ const resolvePartStatus = (
 };
 
 /**
- * Adapter component compatible with `@assistant-ui/react`'s
+ * Adapter compatible with `@assistant-ui/react`'s
  * `<MessagePrimitive.Parts components={{ tools: { Fallback } }} />`.
  */
 export const AssistantToolCallFallback = (props: ToolCallMessagePartProps) => {
