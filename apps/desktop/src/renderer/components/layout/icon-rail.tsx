@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { KeyCombo, useIsMac } from "@/components/ui/key-hint";
+import { KeyCombo } from "@/components/ui/key-hint";
 import { TooltipHint } from "@/components/ui/tooltip-hint";
 import { cn } from "@/lib/utils";
 import { useCanvasStore } from "@/store/canvas-store";
@@ -82,7 +82,6 @@ const RailButton = ({
 );
 
 export const IconRail = ({ onOpenPdf }: IconRailProps) => {
-  const isMac = useIsMac();
   const document = useWorkspaceStore((s) => s.document);
   const isOpeningDocument = useWorkspaceStore((s) => s.isOpeningDocument);
   const aiPanelOpen = useWorkspaceStore((s) => s.aiPanelOpen);
@@ -108,30 +107,10 @@ export const IconRail = ({ onOpenPdf }: IconRailProps) => {
   return (
     <nav
       aria-label="Workspace navigation"
-      className={cn(
-        "mac-rail flex w-[54px] shrink-0 flex-col items-center border-r border-white/[0.06] pb-3 select-none [app-region:drag]",
-        isMac ? "pt-11" : "pt-3"
-      )}
+      className="mac-rail flex w-[54px] shrink-0 flex-col items-center border-r border-white/[0.06] pt-2.5 pb-3 select-none"
     >
-      {/* Minimalist studio emblem */}
-      <div
-        aria-hidden="true"
-        className="text-foreground/90 mb-4 flex size-8 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.04]"
-      >
-        <svg className="size-4" fill="none" viewBox="0 0 24 24">
-          <circle
-            cx="12"
-            cy="12"
-            r="8.5"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-          <circle cx="12" cy="12" fill="currentColor" r="2.2" />
-        </svg>
-      </div>
-
       {/* Primary workspace controls */}
-      <div className="flex flex-col items-center gap-1.5 [app-region:no-drag]">
+      <div className="flex flex-col items-center gap-1.5">
         <RailButton
           disabled={isOpeningDocument}
           icon={
@@ -188,7 +167,7 @@ export const IconRail = ({ onOpenPdf }: IconRailProps) => {
       </div>
 
       {/* Bottom utility actions */}
-      <div className="mt-auto flex flex-col items-center gap-1.5 [app-region:no-drag]">
+      <div className="mt-auto flex flex-col items-center gap-1.5">
         <RailButton
           active={audioBarOpen && Boolean(document)}
           disabled={!document}

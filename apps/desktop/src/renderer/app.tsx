@@ -19,6 +19,7 @@ import { IconRail } from "./components/layout/icon-rail";
 import { SettingsDialog } from "./components/layout/settings-dialog";
 import { TopBar } from "./components/layout/top-bar";
 import { TtsTransportBar } from "./components/layout/tts-transport-bar";
+import { WindowTitleBar } from "./components/layout/window-title-bar";
 import { PdfViewport } from "./components/pdf/pdf-viewport";
 import { TocSidebar } from "./components/pdf/toc-sidebar";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -271,81 +272,93 @@ export const App = () => {
   const tocOpen = useWorkspaceStore((s) => s.tocOpen);
   const aiPanelOpen = useWorkspaceStore((s) => s.aiPanelOpen);
   const activeDocument = useWorkspaceStore((s) => s.document);
+  const currentPage = useWorkspaceStore((s) => s.currentPage);
   const canvasOpen = useCanvasStore((s) => s.isOpen);
   const canvasDisplayMode = useCanvasStore((s) => s.displayMode);
 
-  const openDocumentByPath = useCallback(async (filePath: string) => {
-    const workspace = useWorkspaceStore.getState();
-    workspace.setIsOpeningDocument(true);
-    try {
-      const [parsed, bytes] = await Promise.all([
-        window.desktop.openDocument(filePath),
-        window.desktop.readDocumentBytes(filePath),
-      ]);
+  const openDocumentByPath = useCallback(
+    async (filePath: string, preferredThreadId?: string) => {
+      const workspace = useWorkspaceStore.getState();
+      workspace.setIsOpeningDocument(true);
+      try {
+        const [parsed, bytes] = await Promise.all([
+          window.desktop.openDocument(filePath),
+          window.desktop.readDocumentBytes(filePath),
+        ]);
 
-      workspace.setDocument(parsed, bytes);
-      useChatStore.getState().resetForDocument();
+        workspace.setDocument(parsed, bytes);
+        useChatStore.getState().resetForDocument();
 
-      const [
-        recentDocs,
-        annotations,
-        skipRules,
-        canvasState,
-        threads,
-        ragStatus,
-      ] = await Promise.all([
-        window.desktop.listRecentDocuments(),
-        window.desktop.listAnnotations(parsed.metadata.documentHash),
-        window.desktop.getDocumentSkipRules(parsed.metadata.documentHash),
-        window.desktop.loadCanvas(parsed.metadata.documentHash),
-        window.desktop.listChatThreads(parsed.metadata.documentHash),
-        window.desktop.getRagStatus(parsed.metadata.documentHash),
-      ]);
+        const [
+          recentDocs,
+          annotations,
+          skipRules,
+          canvasState,
+          threads,
+          ragStatus,
+          recentChatThreads,
+        ] = await Promise.all([
+          window.desktop.listRecentDocuments(),
+          window.desktop.listAnnotations(parsed.metadata.documentHash),
+          window.desktop.getDocumentSkipRules(parsed.metadata.documentHash),
+          window.desktop.loadCanvas(parsed.metadata.documentHash),
+          window.desktop.listChatThreads(parsed.metadata.documentHash),
+          window.desktop.getRagStatus(parsed.metadata.documentHash),
+          window.desktop.listRecentChatThreads(30),
+        ]);
 
-      workspace.setRecentDocuments(recentDocs);
-      workspace.setAnnotations(annotations);
-      workspace.setRagStatus(ragStatus);
-      useCanvasStore.getState().setCanvasState(canvasState);
-      useTtsStore
-        .getState()
-        .loadDocumentSentences(
+        workspace.setRecentDocuments(recentDocs);
+        workspace.setAnnotations(annotations);
+        workspace.setRagStatus(ragStatus);
+        useCanvasStore.getState().setCanvasState(canvasState);
+        useTtsStore
+          .getState()
+          .loadDocumentSentences(
+            parsed.metadata.documentHash,
+            parsed.sentences,
+            skipRules
+          );
+
+        let activeThread = preferredThreadId
+          ? threads.find((t) => t.id === preferredThreadId)
+          : undefined;
+        if (!activeThread) {
+          [activeThread] = threads;
+        }
+        if (!activeThread) {
+          activeThread = await window.desktop.createChatThread(
+            parsed.metadata.documentHash,
+            "Reading Session"
+          );
+        }
+        const finalThreads = threads.length > 0 ? threads : [activeThread];
+        useChatStore.getState().setThreads(finalThreads);
+        useChatStore.getState().setRecentThreads(recentChatThreads);
+        useChatStore.getState().setActiveThreadId(activeThread.id);
+        const messages = await window.desktop.listChatMessages(
           parsed.metadata.documentHash,
-          parsed.sentences,
-          skipRules
+          activeThread.id
         );
+        useChatStore.getState().setMessages(messages);
 
-      let [activeThread] = threads;
-      if (!activeThread) {
-        activeThread = await window.desktop.createChatThread(
-          parsed.metadata.documentHash,
-          "Reading Session"
+        const recentEntry = recentDocs.find(
+          (item) => item.documentHash === parsed.metadata.documentHash
         );
-      }
-      const finalThreads = threads.length > 0 ? threads : [activeThread];
-      useChatStore.getState().setThreads(finalThreads);
-      useChatStore.getState().setActiveThreadId(activeThread.id);
-      const messages = await window.desktop.listChatMessages(
-        parsed.metadata.documentHash,
-        activeThread.id
-      );
-      useChatStore.getState().setMessages(messages);
+        if (recentEntry && recentEntry.lastPage > 1) {
+          workspace.setCurrentPage(recentEntry.lastPage);
+        }
 
-      const recentEntry = recentDocs.find(
-        (item) => item.documentHash === parsed.metadata.documentHash
-      );
-      if (recentEntry && recentEntry.lastPage > 1) {
-        workspace.setCurrentPage(recentEntry.lastPage);
+        toast.success(`Opened "${parsed.metadata.title}"`);
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : "Failed to open PDF document"
+        );
+      } finally {
+        workspace.setIsOpeningDocument(false);
       }
-
-      toast.success(`Opened "${parsed.metadata.title}"`);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to open PDF document"
-      );
-    } finally {
-      workspace.setIsOpeningDocument(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   const handleOpenPdfPicker = useCallback(async () => {
     const filePath = await window.desktop.pickPdfFile();
@@ -405,8 +418,25 @@ export const App = () => {
       }
     };
 
+    const bootstrapLocalModelsAndChats = async () => {
+      try {
+        const [discovered, recentChats] = await Promise.all([
+          window.desktop.discoverLocalModels().catch(() => []),
+          window.desktop.listRecentChatThreads(30).catch(() => []),
+        ]);
+        if (!active) {
+          return;
+        }
+        useWorkspaceStore.getState().setDiscoveredLocalModels(discovered);
+        useChatStore.getState().setRecentThreads(recentChats);
+      } catch {
+        // Non-blocking background discovery
+      }
+    };
+
     void bootstrapFast();
     void bootstrapVoices();
+    void bootstrapLocalModelsAndChats();
     return () => {
       active = false;
     };
@@ -623,102 +653,135 @@ export const App = () => {
 
   return (
     <TooltipProvider delay={260}>
-      <div className="mac-window-shell text-foreground flex h-screen w-screen overflow-hidden">
-        {/* Far-left native macOS icon rail */}
-        <IconRail
-          onOpenPdf={() => {
-            void handleOpenPdfPicker();
-          }}
+      <div className="mac-window-shell text-foreground flex h-screen w-screen flex-col overflow-hidden">
+        {/* Cross-platform unified titlebar accounting for macOS traffic lights and Windows/Linux window controls */}
+        <WindowTitleBar
+          left={
+            <div className="flex min-w-0 items-center gap-2">
+              <div
+                aria-hidden="true"
+                className="text-foreground/85 flex size-5 shrink-0 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.04]"
+              >
+                <svg className="size-3" fill="none" viewBox="0 0 24 24">
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="8.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                  />
+                  <circle cx="12" cy="12" fill="currentColor" r="2.2" />
+                </svg>
+              </div>
+              <span className="text-foreground/90 truncate text-xs font-medium tracking-tight">
+                {activeDocument ? activeDocument.metadata.title : "PDF Reader"}
+              </span>
+              {activeDocument ? (
+                <span className="text-muted-foreground/75 hidden shrink-0 font-mono text-[10px] sm:inline">
+                  p. {currentPage} / {activeDocument.metadata.pageCount}
+                </span>
+              ) : null}
+            </div>
+          }
         />
 
-        {/* Main 3-zone spatial workspace: Left Outline & Inspector | Center Paper Studio | Right AI Companion */}
-        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <Group className="h-full w-full" orientation="horizontal">
-            {tocOpen ? (
-              <>
-                <Panel
-                  defaultSize="20%"
-                  id="left-inspector"
-                  maxSize="32%"
-                  minSize="14%"
-                >
-                  <TocSidebar
-                    onOpenFilePath={openDocumentByPath}
-                    onOpenFilePicker={handleOpenPdfPicker}
-                  />
-                </Panel>
-                <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
-                  <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
-                </Separator>
-              </>
-            ) : null}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {/* Far-left workspace icon rail */}
+          <IconRail
+            onOpenPdf={() => {
+              void handleOpenPdfPicker();
+            }}
+          />
 
-            <Panel
-              defaultSize={centerPanelDefaultSize}
-              id="center-paper"
-              minSize="34%"
-            >
-              <div className="flex h-full w-full flex-col px-1.5 py-2">
-                <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-[#f4f4f2] text-zinc-900 shadow-2xl ring-1 shadow-black/45 ring-white/[0.1]">
-                  <TopBar
-                    onOpenPdf={() => {
-                      void handleOpenPdfPicker();
-                    }}
-                  />
-
-                  <div className="relative min-h-0 flex-1 overflow-hidden">
-                    <PdfViewport
+          {/* Main 3-zone spatial workspace: Left Outline & Inspector | Center Paper Studio | Right AI Companion */}
+          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <Group className="h-full w-full" orientation="horizontal">
+              {tocOpen ? (
+                <>
+                  <Panel
+                    defaultSize="20%"
+                    id="left-inspector"
+                    maxSize="32%"
+                    minSize="14%"
+                  >
+                    <TocSidebar
                       onOpenFilePath={openDocumentByPath}
                       onOpenFilePicker={handleOpenPdfPicker}
                     />
-                    <FloatingCanvasOverlay
-                      onNavigatePdf={handleCanvasNavigatePdf}
-                    />
-                    <TtsTransportBar />
-                  </div>
-                </div>
-              </div>
-            </Panel>
+                  </Panel>
+                  <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
+                    <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
+                  </Separator>
+                </>
+              ) : null}
 
-            {showDockedCanvas ? (
-              <>
-                <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
-                  <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
-                </Separator>
-                <Panel
-                  defaultSize="30%"
-                  id="docked-canvas"
-                  maxSize="50%"
-                  minSize="20%"
-                >
-                  <div className="h-full w-full py-2 pr-1.5">
-                    <div className="bg-surface-inset h-full w-full overflow-hidden rounded-2xl border border-white/[0.08] shadow-xl shadow-black/35">
-                      <ConceptCanvas
-                        onNavigatePdf={handleCanvasNavigatePdf}
-                        windowMode="main"
+              <Panel
+                defaultSize={centerPanelDefaultSize}
+                id="center-paper"
+                minSize="34%"
+              >
+                <div className="flex h-full w-full flex-col px-1.5 pt-1.5 pb-2">
+                  <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-[#f4f4f2] text-zinc-900 shadow-2xl ring-1 shadow-black/45 ring-white/[0.1]">
+                    <TopBar
+                      onOpenPdf={() => {
+                        void handleOpenPdfPicker();
+                      }}
+                    />
+
+                    <div className="relative min-h-0 flex-1 overflow-hidden">
+                      <PdfViewport
+                        onOpenFilePath={openDocumentByPath}
+                        onOpenFilePicker={handleOpenPdfPicker}
                       />
+                      <FloatingCanvasOverlay
+                        onNavigatePdf={handleCanvasNavigatePdf}
+                      />
+                      <TtsTransportBar />
                     </div>
                   </div>
-                </Panel>
-              </>
-            ) : null}
+                </div>
+              </Panel>
 
-            {aiPanelOpen ? (
-              <>
-                <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
-                  <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
-                </Separator>
-                <Panel
-                  defaultSize="27%"
-                  id="right-ai"
-                  maxSize="44%"
-                  minSize="20%"
-                >
-                  <AiChatPanel />
-                </Panel>
-              </>
-            ) : null}
-          </Group>
+              {showDockedCanvas ? (
+                <>
+                  <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
+                    <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
+                  </Separator>
+                  <Panel
+                    defaultSize="30%"
+                    id="docked-canvas"
+                    maxSize="50%"
+                    minSize="20%"
+                  >
+                    <div className="h-full w-full pt-1.5 pr-1.5 pb-2">
+                      <div className="bg-surface-inset h-full w-full overflow-hidden rounded-2xl border border-white/[0.08] shadow-xl shadow-black/35">
+                        <ConceptCanvas
+                          onNavigatePdf={handleCanvasNavigatePdf}
+                          windowMode="main"
+                        />
+                      </div>
+                    </div>
+                  </Panel>
+                </>
+              ) : null}
+
+              {aiPanelOpen ? (
+                <>
+                  <Separator className="group relative w-1.5 cursor-col-resize bg-transparent transition-colors">
+                    <div className="mx-auto h-full w-px bg-white/[0.06] transition-colors group-hover:bg-white/[0.22]" />
+                  </Separator>
+                  <Panel
+                    defaultSize="27%"
+                    id="right-ai"
+                    maxSize="44%"
+                    minSize="20%"
+                  >
+                    <AiChatPanel onOpenDocumentAndThread={openDocumentByPath} />
+                  </Panel>
+                </>
+              ) : null}
+            </Group>
+          </div>
         </div>
 
         <CommandPalette onOpenFilePath={openDocumentByPath} />

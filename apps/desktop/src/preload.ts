@@ -2,7 +2,11 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { IpcRendererEvent } from "electron";
 
 import { IPC_CHANNELS } from "./shared/ipc";
-import type { AgentUiCommand, DesktopApi } from "./shared/ipc";
+import type {
+  AgentUiCommand,
+  DesktopApi,
+  WindowChromeState,
+} from "./shared/ipc";
 import type { AiStreamEvent, RagIndexStatus } from "./shared/types/ai";
 import type { CanvasSyncEvent } from "./shared/types/canvas";
 import type {
@@ -45,6 +49,11 @@ const api: DesktopApi = {
       annotationId,
       documentHash,
     }),
+  deleteChatThread: (documentHash, threadId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.AI_THREADS_DELETE, {
+      documentHash,
+      threadId,
+    }),
   deleteLocalModel: (modelId) =>
     ipcRenderer.invoke(IPC_CHANNELS.MODELS_DELETE, { modelId }),
   deleteSecretKey: (provider) =>
@@ -64,6 +73,7 @@ const api: DesktopApi = {
     ipcRenderer.invoke(IPC_CHANNELS.AI_RAG_STATUS, { documentHash }),
   getSecretStatuses: () => ipcRenderer.invoke(IPC_CHANNELS.SECRETS_STATUS),
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
+  getWindowState: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_STATE),
   indexDocumentForRag: (documentHash, forceReindex) =>
     ipcRenderer.invoke(IPC_CHANNELS.AI_RAG_INDEX, {
       documentHash,
@@ -79,6 +89,8 @@ const api: DesktopApi = {
   listChatThreads: (documentHash) =>
     ipcRenderer.invoke(IPC_CHANNELS.AI_THREADS_LIST, { documentHash }),
   listLocalModels: () => ipcRenderer.invoke(IPC_CHANNELS.MODELS_LIST),
+  listRecentChatThreads: (limit) =>
+    ipcRenderer.invoke(IPC_CHANNELS.AI_THREADS_LIST_RECENT, { limit }),
   listRecentDocuments: () => ipcRenderer.invoke(IPC_CHANNELS.DOC_LIST_RECENT),
   listVoices: (providerId) =>
     ipcRenderer.invoke(IPC_CHANNELS.TTS_LIST_VOICES, { providerId }),
@@ -103,6 +115,8 @@ const api: DesktopApi = {
     subscribe<RagIndexStatus>(IPC_CHANNELS.EVT_RAG_STATUS, handler),
   onTtsLiveRange: (handler) =>
     subscribe<LiveRangeEvent>(IPC_CHANNELS.EVT_TTS_LIVE_RANGE, handler),
+  onWindowState: (handler) =>
+    subscribe<WindowChromeState>(IPC_CHANNELS.EVT_WINDOW_STATE, handler),
   openDetachedCanvas: (documentHash) =>
     ipcRenderer.invoke(IPC_CHANNELS.CANVAS_OPEN_DETACHED, { documentHash }),
   openDocument: (filePath) =>
@@ -114,6 +128,12 @@ const api: DesktopApi = {
   pickPdfFile: () => ipcRenderer.invoke(IPC_CHANNELS.DOC_PICK_FILE),
   readDocumentBytes: (filePath) =>
     ipcRenderer.invoke(IPC_CHANNELS.DOC_READ_BYTES, { filePath }),
+  renameChatThread: (documentHash, threadId, title) =>
+    ipcRenderer.invoke(IPC_CHANNELS.AI_THREADS_RENAME, {
+      documentHash,
+      threadId,
+      title,
+    }),
   replyAgentCommand: (correlationId, payload) =>
     ipcRenderer.invoke(IPC_CHANNELS.AGENT_BRIDGE_REPLY, {
       correlationId,

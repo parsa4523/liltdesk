@@ -179,6 +179,47 @@ const configureContentSecurityPolicy = (): void => {
   });
 };
 
+const TITLEBAR_HEIGHT = 38;
+
+const readWindowChromeState = (win: BrowserWindow | null) => ({
+  isFullScreen: Boolean(win && !win.isDestroyed() && win.isFullScreen()),
+  isMaximized: Boolean(win && !win.isDestroyed() && win.isMaximized()),
+  platform: process.platform,
+});
+
+const attachWindowChromeListeners = (win: BrowserWindow): void => {
+  const emitState = (): void => {
+    sendToWindow(
+      win,
+      IPC_CHANNELS.EVT_WINDOW_STATE,
+      readWindowChromeState(win)
+    );
+  };
+  win.on("enter-full-screen", emitState);
+  win.on("leave-full-screen", emitState);
+  win.on("maximize", emitState);
+  win.on("unmaximize", emitState);
+};
+
+const buildCrossPlatformChromeOptions = (
+  isMac: boolean
+): Partial<Electron.BrowserWindowConstructorOptions> =>
+  isMac
+    ? {
+        titleBarStyle: "hiddenInset",
+        trafficLightPosition: { x: 14, y: 13 },
+        vibrancy: "under-window" as const,
+        visualEffectState: "active" as const,
+      }
+    : {
+        titleBarOverlay: {
+          color: "#141416",
+          height: TITLEBAR_HEIGHT,
+          symbolColor: "#d4d4d8",
+        },
+        titleBarStyle: "hidden",
+      };
+
 const createMainWindow = async (): Promise<BrowserWindow> => {
   const isMac = process.platform === "darwin";
   const win = new BrowserWindow({
@@ -187,14 +228,7 @@ const createMainWindow = async (): Promise<BrowserWindow> => {
     minHeight: 620,
     minWidth: 960,
     title: "PDF Reader — AI-Native Study Workspace",
-    titleBarStyle: isMac ? "hiddenInset" : "default",
-    ...(isMac
-      ? {
-          trafficLightPosition: { x: 14, y: 15 },
-          vibrancy: "under-window" as const,
-          visualEffectState: "active" as const,
-        }
-      : {}),
+    ...buildCrossPlatformChromeOptions(isMac),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -202,6 +236,8 @@ const createMainWindow = async (): Promise<BrowserWindow> => {
     },
     width: 1460,
   });
+
+  attachWindowChromeListeners(win);
 
   win.on("closed", () => {
     mainWindow = null;
@@ -230,14 +266,7 @@ const openOrFocusDetachedCanvas = async (
     minHeight: 480,
     minWidth: 640,
     title: "Concept Canvas — PDF Reader",
-    titleBarStyle: isMac ? "hiddenInset" : "default",
-    ...(isMac
-      ? {
-          trafficLightPosition: { x: 14, y: 14 },
-          vibrancy: "under-window" as const,
-          visualEffectState: "active" as const,
-        }
-      : {}),
+    ...buildCrossPlatformChromeOptions(isMac),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -245,6 +274,8 @@ const openOrFocusDetachedCanvas = async (
     },
     width: 1080,
   });
+
+  attachWindowChromeListeners(win);
 
   win.on("closed", () => {
     detachedCanvasWindow = null;
@@ -330,6 +361,10 @@ const main = async (): Promise<void> => {
   };
 
   const agentService = new AgentService({
+    autoTitleThread: (documentHash, threadId, prompt) =>
+      Promise.resolve(
+        db.autoTitleChatThreadIfDefault(documentHash, threadId, prompt)
+      ),
     createToolContext: ({ documentHash, readingContext, abortSignal }) => ({
       abortSignal,
       createAnnotation: (input) => {
@@ -419,6 +454,8 @@ const main = async (): Promise<void> => {
       if (existing) {
         db.updateChatMessage(message.documentHash, message.id, {
           content: message.content,
+          parts: message.parts,
+          reasoning: message.reasoning,
           toolCalls: message.toolCalls,
         });
       } else {
@@ -442,6 +479,11 @@ const main = async (): Promise<void> => {
     platform: process.platform,
     version: app.getVersion(),
   }));
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_STATE, (event) => {
+    const senderWindow = BrowserWindow.fromWebContents(event.sender);
+    return readWindowChromeState(senderWindow ?? mainWindow);
+  });
 
   ipcMain.handle(IPC_CHANNELS.DOC_PICK_FILE, async () => {
     const parentWindow = mainWindow ?? BrowserWindow.getFocusedWindow();
@@ -943,9 +985,31 @@ const main = async (): Promise<void> => {
   );
 
   ipcMain.handle(
+    IPC_CHANNELS.AI_THREADS_LIST_RECENT,
+    (_event, payload?: { limit?: number }) =>
+      db.listRecentChatThreads(payload?.limit)
+  );
+
+  ipcMain.handle(
     IPC_CHANNELS.AI_THREADS_CREATE,
     (_event, payload: { documentHash: string; title?: string }) =>
       db.createChatThread(payload.documentHash, payload.title)
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.AI_THREADS_RENAME,
+    (
+      _event,
+      payload: { documentHash: string; threadId: string; title: string }
+    ) =>
+      db.renameChatThread(payload.documentHash, payload.threadId, payload.title)
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.AI_THREADS_DELETE,
+    (_event, payload: { documentHash: string; threadId: string }) => {
+      db.deleteChatThread(payload.documentHash, payload.threadId);
+    }
   );
 
   ipcMain.handle(

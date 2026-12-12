@@ -1,6 +1,8 @@
 import { Layers, Loader2, MapPin, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { WindowTitleBar } from "@/components/layout/window-title-bar";
+
 import { useCanvasStore } from "../../store/canvas-store";
 import { useWorkspaceStore } from "../../store/workspace-store";
 import { ConceptCanvas } from "./concept-canvas";
@@ -153,29 +155,35 @@ export const DetachedCanvasApp = ({
 
   return (
     <main className="mac-window-shell text-foreground flex h-screen w-screen flex-col overflow-hidden">
-      <div className="text-muted-foreground flex shrink-0 items-center justify-between border-b border-white/[0.07] px-3.5 py-2 pl-20 text-[11px] [app-region:drag]">
-        <div className="flex items-center gap-2">
-          <span className="bg-positive inline-block h-2 w-2 rounded-full" />
-          <span>Detached Concept Canvas · Synced in real time</span>
-        </div>
-        <div className="flex items-center gap-2 [app-region:no-drag]">
-          {navFeedback ? (
-            <span className="bg-warm/15 text-warm inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-medium">
-              <MapPin className="h-2.5 w-2.5" />
-              {navFeedback}
+      <WindowTitleBar
+        left={
+          <div className="text-muted-foreground flex min-w-0 items-center gap-2 text-[11px]">
+            <span className="bg-positive inline-block h-2 w-2 shrink-0 rounded-full" />
+            <span className="truncate">
+              Detached Concept Canvas · Synced in real time
             </span>
-          ) : null}
-          <button
-            aria-label="Close detached canvas window"
-            className="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition-colors hover:bg-white/[0.08]"
-            onClick={handleCloseWindow}
-            type="button"
-          >
-            <span>Close</span>
-            <X className="h-3 w-3" />
-          </button>
-        </div>
-      </div>
+          </div>
+        }
+        right={
+          <div className="flex items-center gap-2">
+            {navFeedback ? (
+              <span className="bg-warm/15 text-warm inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-medium">
+                <MapPin className="h-2.5 w-2.5" />
+                {navFeedback}
+              </span>
+            ) : null}
+            <button
+              aria-label="Close detached canvas window"
+              className="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition-colors hover:bg-white/[0.08]"
+              onClick={handleCloseWindow}
+              type="button"
+            >
+              <span>Close</span>
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        }
+      />
 
       <div className="min-h-0 flex-1">
         <ConceptCanvas

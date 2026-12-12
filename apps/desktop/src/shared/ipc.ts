@@ -56,7 +56,10 @@ export const IPC_CHANNELS = {
   AI_SEARCH: "ai:search",
   AI_SEND_MESSAGE: "ai:send-message",
   AI_THREADS_CREATE: "ai:threads-create",
+  AI_THREADS_DELETE: "ai:threads-delete",
   AI_THREADS_LIST: "ai:threads-list",
+  AI_THREADS_LIST_RECENT: "ai:threads-list-recent",
+  AI_THREADS_RENAME: "ai:threads-rename",
   APP_INFO: "app:info",
   CANVAS_CLOSE_DETACHED: "canvas:close-detached",
   CANVAS_LOAD: "canvas:load",
@@ -81,6 +84,7 @@ export const IPC_CHANNELS = {
   EVT_MODEL_DOWNLOAD: "evt:model-download",
   EVT_RAG_STATUS: "evt:rag-status",
   EVT_TTS_LIVE_RANGE: "evt:tts-live-range",
+  EVT_WINDOW_STATE: "evt:window-state",
   EXPORT_DOCUMENT: "export:document",
   MODELS_DELETE: "models:delete",
   MODELS_DOWNLOAD: "models:download",
@@ -100,6 +104,7 @@ export const IPC_CHANNELS = {
   TTS_SPEAK_LIVE: "tts:speak-live",
   TTS_STOP_LIVE: "tts:stop-live",
   TTS_SYNTHESIZE: "tts:synthesize",
+  WINDOW_STATE: "window:state",
 } as const;
 
 export type AgentUiCommand =
@@ -218,8 +223,15 @@ export const SendMessagePayloadSchema = z.object({
   includeCanvasContext: z.boolean().optional(),
   prompt: z.string().min(1),
   readingContext: z.custom<ReadingContextSnapshot>(),
+  requestId: z.string().min(1).optional(),
   threadId: z.string().min(1),
 });
+
+export interface WindowChromeState {
+  isFullScreen: boolean;
+  isMaximized: boolean;
+  platform: string;
+}
 
 export interface AppInfo {
   arch: string;
@@ -231,6 +243,7 @@ export interface AppInfo {
 
 export interface DesktopApi {
   getAppInfo: () => Promise<AppInfo>;
+  getWindowState: () => Promise<WindowChromeState>;
 
   // Documents
   pickPdfFile: () => Promise<string | null>;
@@ -329,15 +342,23 @@ export interface DesktopApi {
     limit?: number;
   }) => Promise<SearchResultChunk[]>;
   listChatThreads: (documentHash: string) => Promise<ChatThreadRecord[]>;
+  listRecentChatThreads: (limit?: number) => Promise<ChatThreadRecord[]>;
   createChatThread: (
     documentHash: string,
     title?: string
   ) => Promise<ChatThreadRecord>;
+  renameChatThread: (
+    documentHash: string,
+    threadId: string,
+    title: string
+  ) => Promise<ChatThreadRecord | null>;
+  deleteChatThread: (documentHash: string, threadId: string) => Promise<void>;
   listChatMessages: (
     documentHash: string,
     threadId: string
   ) => Promise<ChatMessageRecord[]>;
   sendChatMessage: (input: {
+    requestId?: string;
     documentHash: string;
     threadId: string;
     prompt: string;
@@ -379,4 +400,5 @@ export interface DesktopApi {
   onTtsLiveRange: (handler: (event: LiveRangeEvent) => void) => () => void;
   onCanvasSync: (handler: (event: CanvasSyncEvent) => void) => () => void;
   onAgentCommand: (handler: (command: AgentUiCommand) => void) => () => void;
+  onWindowState: (handler: (state: WindowChromeState) => void) => () => void;
 }

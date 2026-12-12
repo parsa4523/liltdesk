@@ -101,12 +101,19 @@ export interface ChatToolCallState {
   error?: string;
 }
 
+export type ChatMessagePart =
+  | { type: "reasoning"; text: string }
+  | { type: "text"; text: string }
+  | { type: "tool-call"; toolCallId: string };
+
 export interface ChatMessageRecord {
   id: string;
   threadId: string;
   documentHash: string;
   role: "user" | "assistant" | "system";
   content: string;
+  reasoning?: string;
+  parts?: ChatMessagePart[];
   toolCalls: ChatToolCallState[];
   contextSummary?: {
     visiblePages: number[];
@@ -123,6 +130,10 @@ export interface ChatThreadRecord {
   title: string;
   createdAt: number;
   updatedAt: number;
+  messageCount?: number;
+  lastMessagePreview?: string;
+  documentTitle?: string;
+  filePath?: string;
 }
 
 export type AiStreamEvent =
@@ -133,14 +144,23 @@ export type AiStreamEvent =
       messageId: string;
     }
   | {
+      type: "reasoning-delta";
+      requestId: string;
+      threadId?: string;
+      messageId: string;
+      delta: string;
+    }
+  | {
       type: "text-delta";
       requestId: string;
+      threadId?: string;
       messageId: string;
       delta: string;
     }
   | {
       type: "tool-call";
       requestId: string;
+      threadId?: string;
       messageId: string;
       toolCallId: string;
       toolName: string;
@@ -149,6 +169,7 @@ export type AiStreamEvent =
   | {
       type: "tool-result";
       requestId: string;
+      threadId?: string;
       messageId: string;
       toolCallId: string;
       toolName: string;
@@ -156,14 +177,23 @@ export type AiStreamEvent =
       isError?: boolean;
     }
   | {
+      type: "thread-updated";
+      requestId: string;
+      thread: ChatThreadRecord;
+    }
+  | {
       type: "finish";
       requestId: string;
+      threadId?: string;
       messageId: string;
       fullText: string;
+      reasoning?: string;
+      parts?: ChatMessagePart[];
     }
   | {
       type: "error";
       requestId: string;
+      threadId?: string;
       messageId?: string;
       error: string;
     };

@@ -1,6 +1,7 @@
 import type {
   AppendMessage,
   AssistantRuntime,
+  ReasoningMessagePartProps,
   TextMessagePartProps,
   ThreadMessageLike,
 } from "@assistant-ui/react";
@@ -19,17 +20,23 @@ import {
   ArrowDown,
   ArrowUp,
   BookOpen,
+  Brain,
   Check,
   ChevronDown,
+  Clock,
   Copy,
   Database,
   FileText,
   Headphones,
+  History,
   Layers,
   Loader2,
+  MessageSquare,
   MessageSquarePlus,
   PanelRightClose,
   Play,
+  RotateCcw,
+  Settings,
   Shapes,
   Sparkles,
   Square,
@@ -38,6 +45,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import {
+  CollapsibleContent,
+  CollapsibleRoot,
+  CollapsibleTrigger,
+} from "@/components/assistant-ui/elements/collapsible-root";
 import {
   ToolGroupContent,
   ToolGroupRoot,
@@ -48,6 +60,7 @@ import {
   extractCanvasSceneSummary,
   extractSelectedElementLabels,
 } from "@/components/canvas/canvas-adapter";
+import { ChatHistoryView } from "@/components/chat/chat-history-view";
 import { MarkdownRenderer } from "@/components/chat/markdown-renderer";
 import { AssistantToolCallFallback } from "@/components/chat/tool-call-cards";
 import { SearchableModelPicker } from "@/components/ui/model-picker";
@@ -61,8 +74,10 @@ import { useChatStore } from "@/store/chat-store";
 import { useTtsStore } from "@/store/tts-store";
 import { useWorkspaceStore } from "@/store/workspace-store";
 
+import { buildAssistantMessageParts } from "../../../shared/chat-parts";
 import type {
   ChatMessageRecord,
+  ChatThreadRecord,
   LlmProviderType,
   RagIndexStatus,
   ReadingContextSnapshot,
@@ -75,20 +90,10 @@ interface SurroundingSentenceItem {
   text: string;
 }
 
-type AssistantMessagePartLike =
-  | { readonly type: "text"; readonly text: string }
-  | {
-      readonly type: "tool-call";
-      readonly toolCallId: string;
-      readonly toolName: string;
-      readonly args: Record<string, never>;
-      readonly result?: unknown;
-      readonly isError?: boolean;
-    };
-
 const MARKDOWN_SYNTAX_STRIP_REGEX = /\[(?<label>[^\]]+)\]\([^)]+\)/gu;
 const MARKDOWN_FORMATTING_REGEX = /[*_`#>-]+/gu;
 const WHITESPACE_COLLAPSE_REGEX = /\s+/gu;
+const API_KEY_ERROR_RE = /api key|settings|unauthorized|401/iu;
 
 const STARTER_SUGGESTIONS: readonly PromptSuggestion[] = [
   {
@@ -136,6 +141,23 @@ const extractAppendMessageText = (message: AppendMessage): string => {
     }
   }
   return parts.join("\n").trim();
+};
+
+const formatCompactRelativeTime = (timestamp: number): string => {
+  const diffMs = Math.max(0, Date.now() - timestamp);
+  const minutes = Math.floor(diffMs / 60_000);
+  if (minutes < 1) {
+    return "Just now";
+  }
+  if (minutes < 60) {
+    return `${minutes}m`;
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return `${hours}h`;
+  }
+  const days = Math.floor(hours / 24);
+  return `${days}d`;
 };
 
 const handleResumeBookAudio = (): void => {
@@ -229,25 +251,7 @@ const convertChatMessageToThreadLike = (
     };
   }
 
-  const parts: AssistantMessagePartLike[] = [];
-
-  for (const tc of message.toolCalls) {
-    parts.push({
-      args: tc.args as unknown as Record<string, never>,
-      isError: tc.status === "error",
-      result: tc.result,
-      toolCallId: tc.toolCallId,
-      toolName: tc.toolName,
-      type: "tool-call",
-    });
-  }
-
-  if (message.content.length > 0) {
-    parts.push({
-      text: message.content,
-      type: "text",
-    });
-  }
+  const parts = buildAssistantMessageParts(message);
 
   const isThisMessageRunning =
     isStreamingNow && streamingMessageId === message.id;
@@ -287,15 +291,87 @@ const ComposerDraftSync = ({ runtime }: ComposerDraftSyncProps) => {
 };
 
 const AssistantMarkdownText = ({ text, status }: TextMessagePartProps) => (
-  <MarkdownRenderer content={text} isStreaming={status.type === "running"} />
+  <MarkdownRenderer
+    className="my-2 first:mt-0 last:mb-0"
+    content={text}
+    isStreaming={status.type === "running"}
+  />
 );
 
-const AssistantEmptyState = () => (
-  <div className="text-muted-foreground flex items-center gap-2 py-1 text-xs">
-    <Loader2 className="text-muted-foreground size-3.5 animate-spin" />
-    <span className="shimmer motion-reduce:animate-none">Thinking…</span>
-  </div>
-);
+const AssistantReasoningPart = ({
+  text,
+  status,
+}: ReasoningMessagePartProps) => {
+  const isActivelyThinking = status.type === "running";
+  const [open, setOpen] = useState(false);
+
+  const wordCount = useMemo(() => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      return 0;
+    }
+    return trimmed.split(WHITESPACE_COLLAPSE_REGEX).length;
+  }, [text]);
+
+  return (
+    <CollapsibleRoot
+      className="my-2 rounded-xl border border-white/[0.07] bg-black/20 first:mt-0 last:mb-0"
+      onOpenChange={setOpen}
+      open={open}
+    >
+      <CollapsibleTrigger className="text-muted-foreground hover:text-foreground flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-[11px] transition-colors">
+        {isActivelyThinking ? (
+          <Loader2 className="text-brand size-3 shrink-0 animate-spin" />
+        ) : (
+          <Brain className="text-muted-foreground/80 size-3 shrink-0" />
+        )}
+        <span
+          className={cn(
+            "font-medium",
+            isActivelyThinking && "shimmer motion-reduce:animate-none"
+          )}
+        >
+          {isActivelyThinking ? "Thinking…" : "Thought process"}
+        </span>
+        {wordCount > 0 ? (
+          <span className="text-muted-foreground/60 font-mono text-[10px]">
+            · {wordCount} {wordCount === 1 ? "word" : "words"}
+          </span>
+        ) : null}
+        <ChevronDown
+          className={cn(
+            "ml-auto size-3 shrink-0 transition-transform duration-150",
+            open ? "rotate-0" : "-rotate-90"
+          )}
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="overflow-hidden border-t border-white/[0.06]">
+        <div className="text-muted-foreground/90 max-h-60 overflow-y-auto px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+          {text.trim()}
+        </div>
+      </CollapsibleContent>
+    </CollapsibleRoot>
+  );
+};
+
+const AssistantEmptyState = () => {
+  const isRunning = useAuiState((s) => s.message.status?.type === "running");
+
+  if (!isRunning) {
+    return (
+      <p className="text-muted-foreground/75 py-0.5 text-xs italic">
+        No response generated.
+      </p>
+    );
+  }
+
+  return (
+    <div className="text-muted-foreground flex items-center gap-2 py-1 text-xs">
+      <Loader2 className="text-muted-foreground size-3.5 animate-spin" />
+      <span className="shimmer motion-reduce:animate-none">Thinking…</span>
+    </div>
+  );
+};
 
 const AgentAvatar = () => (
   <div
@@ -340,17 +416,32 @@ const AssistantToolGroupWrapper = ({
   startIndex: number;
   endIndex: number;
 }) => {
-  const isRunning = useAuiState((s) => s.message.status?.type === "running");
+  const isGroupRunning = useAuiState((s) => {
+    if (s.message.status?.type !== "running") {
+      return false;
+    }
+    for (let i = startIndex; i <= endIndex; i += 1) {
+      const part = s.message.parts[i];
+      if (part?.type === "tool-call" && part.result === undefined) {
+        return true;
+      }
+    }
+    return false;
+  });
   const count = endIndex - startIndex + 1;
 
   return (
-    <ToolGroupRoot className="mb-2" defaultOpen variant="ghost">
+    <ToolGroupRoot
+      className="my-2 first:mt-0 last:mb-0"
+      defaultOpen
+      variant="ghost"
+    >
       <ToolGroupTrigger
-        active={isRunning}
+        active={isGroupRunning}
         className="text-muted-foreground hover:text-foreground"
         count={count}
         label={
-          isRunning
+          isGroupRunning
             ? `Working through ${count} ${count === 1 ? "step" : "steps"}`
             : `Used ${count} ${count === 1 ? "tool" : "tools"}`
         }
@@ -364,6 +455,7 @@ const AssistantToolGroupWrapper = ({
 
 const ASSISTANT_MESSAGE_COMPONENTS = {
   Empty: AssistantEmptyState,
+  Reasoning: AssistantReasoningPart,
   Text: AssistantMarkdownText,
   ToolGroup: AssistantToolGroupWrapper,
   tools: {
@@ -660,11 +752,227 @@ const ContextBar = ({ visiblePages, currentPage }: ContextBarProps) => {
   );
 };
 
-export interface AiChatPanelProps {
-  className?: string;
+interface RecentChatsQuickListProps {
+  activeDocumentHash?: string;
+  threads: readonly ChatThreadRecord[];
+  onOpenAllHistory: () => void;
+  onSelect: (thread: ChatThreadRecord) => void;
 }
 
-export const AiChatPanel = ({ className }: AiChatPanelProps) => {
+const RecentChatsQuickList = ({
+  activeDocumentHash,
+  threads,
+  onOpenAllHistory,
+  onSelect,
+}: RecentChatsQuickListProps) => {
+  if (threads.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="space-y-2 pt-1">
+      <div className="flex items-center justify-between px-1">
+        <span className="text-muted-foreground text-[10px] font-semibold tracking-wider uppercase">
+          Previous Chats
+        </span>
+        <button
+          className="text-muted-foreground hover:text-foreground cursor-pointer text-[11px] font-medium transition-colors"
+          onClick={onOpenAllHistory}
+          type="button"
+        >
+          View all
+        </button>
+      </div>
+      <div className="space-y-1.5">
+        {threads.slice(0, 4).map((thread) => (
+          <button
+            className="flex w-full cursor-pointer items-center gap-2 rounded-xl bg-white/[0.04] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.08]"
+            key={`${thread.documentHash}:${thread.id}`}
+            onClick={() => onSelect(thread)}
+            type="button"
+          >
+            <MessageSquare className="text-muted-foreground/75 size-3.5 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="text-foreground/90 truncate text-xs font-medium">
+                {thread.title}
+              </p>
+              {thread.documentTitle &&
+              thread.documentHash !== activeDocumentHash ? (
+                <p className="text-muted-foreground truncate text-[10px]">
+                  {thread.documentTitle}
+                </p>
+              ) : null}
+            </div>
+            <span className="text-muted-foreground/70 inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px]">
+              <Clock className="size-2.5" />
+              {formatCompactRelativeTime(thread.updatedAt)}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+interface ChatErrorBannerProps {
+  error: string;
+  isStreaming: boolean;
+  lastFailedPrompt: string | null;
+  onDismiss: () => void;
+  onOpenSettings: () => void;
+  onRetry: () => void;
+}
+
+const ChatErrorBanner = ({
+  error,
+  isStreaming,
+  lastFailedPrompt,
+  onDismiss,
+  onOpenSettings,
+  onRetry,
+}: ChatErrorBannerProps) => {
+  const isKeyRelated = API_KEY_ERROR_RE.test(error);
+
+  return (
+    <div
+      className="bg-negative/12 text-negative mx-3.5 mb-2 flex flex-col gap-2 rounded-xl border border-red-500/20 px-3 py-2.5 text-xs"
+      role="alert"
+    >
+      <div className="flex items-start gap-2">
+        <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 leading-relaxed break-words">
+          {error}
+        </span>
+        <button
+          aria-label="Dismiss error"
+          className="hover:bg-negative/20 cursor-pointer rounded-md p-0.5"
+          onClick={onDismiss}
+          type="button"
+        >
+          <X className="size-3" />
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 pl-5.5">
+        {lastFailedPrompt && !isStreaming ? (
+          <button
+            className="text-foreground inline-flex cursor-pointer items-center gap-1 rounded-full bg-white/[0.1] px-2.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-white/[0.16]"
+            onClick={onRetry}
+            type="button"
+          >
+            <RotateCcw className="size-2.5" />
+            <span>Retry</span>
+          </button>
+        ) : null}
+
+        {isKeyRelated ? (
+          <button
+            className="text-foreground inline-flex cursor-pointer items-center gap-1 rounded-full bg-white/[0.1] px-2.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-white/[0.16]"
+            onClick={onOpenSettings}
+            type="button"
+          >
+            <Settings className="size-2.5" />
+            <span>API Keys</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+};
+
+interface ChatPanelHeaderProps {
+  activeThreadTitle: string;
+  hasDocument: boolean;
+  showHistory: boolean;
+  subtitle: string;
+  totalSavedChatCount: number;
+  onClosePanel: () => void;
+  onNewChat: () => void;
+  onToggleHistory: () => void;
+}
+
+const ChatPanelHeader = ({
+  activeThreadTitle,
+  hasDocument,
+  showHistory,
+  subtitle,
+  totalSavedChatCount,
+  onClosePanel,
+  onNewChat,
+  onToggleHistory,
+}: ChatPanelHeaderProps) => (
+  <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3 select-none">
+    <div className="min-w-0 flex-1">
+      <button
+        aria-expanded={showHistory}
+        aria-label="Toggle previous chat history"
+        className="group/title text-foreground inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md py-0.5 text-left text-[13px] font-semibold tracking-tight transition-colors hover:text-white"
+        onClick={onToggleHistory}
+        title={`${activeThreadTitle} — click to browse previous chats`}
+        type="button"
+      >
+        <span className="truncate">{activeThreadTitle}</span>
+        <ChevronDown
+          aria-hidden="true"
+          className={cn(
+            "text-muted-foreground group-hover/title:text-foreground size-3 shrink-0 transition-transform duration-150",
+            showHistory && "rotate-180"
+          )}
+        />
+      </button>
+      <p className="text-muted-foreground truncate text-[11px]">{subtitle}</p>
+    </div>
+
+    <div className="flex shrink-0 items-center gap-0.5">
+      <TooltipIconButton
+        className={cn(
+          "relative size-7 rounded-lg transition-colors",
+          showHistory
+            ? "text-foreground bg-white/[0.12]"
+            : "text-muted-foreground hover:text-foreground hover:bg-white/[0.07]"
+        )}
+        onClick={onToggleHistory}
+        tooltip={
+          totalSavedChatCount > 0
+            ? `Previous chats (${totalSavedChatCount})`
+            : "Previous chats"
+        }
+      >
+        <History className="size-3.5" />
+      </TooltipIconButton>
+
+      <TooltipIconButton
+        className="text-muted-foreground hover:text-foreground size-7 rounded-lg hover:bg-white/[0.07]"
+        disabled={!hasDocument}
+        onClick={onNewChat}
+        tooltip="New chat"
+      >
+        <MessageSquarePlus className="size-3.5" />
+      </TooltipIconButton>
+
+      <TooltipIconButton
+        className="text-muted-foreground hover:text-foreground size-7 rounded-lg hover:bg-white/[0.07]"
+        onClick={onClosePanel}
+        tooltip="Hide AI Companion"
+      >
+        <PanelRightClose className="size-3.5" />
+      </TooltipIconButton>
+    </div>
+  </header>
+);
+
+export interface AiChatPanelProps {
+  className?: string;
+  onOpenDocumentAndThread?: (
+    filePath: string,
+    threadId: string
+  ) => void | Promise<void>;
+}
+
+export const AiChatPanel = ({
+  className,
+  onOpenDocumentAndThread,
+}: AiChatPanelProps) => {
   const document = useWorkspaceStore((s) => s.document);
   const currentPage = useWorkspaceStore((s) => s.currentPage);
   const visiblePages = useWorkspaceStore((s) => s.visiblePages);
@@ -677,47 +985,173 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
   );
   const { chatModel } = settings;
   const setAiPanelOpen = useWorkspaceStore((s) => s.setAiPanelOpen);
+  const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
 
   const threads = useChatStore((s) => s.threads);
+  const recentThreads = useChatStore((s) => s.recentThreads);
   const activeThreadId = useChatStore((s) => s.activeThreadId);
   const messages = useChatStore((s) => s.messages);
   const isStreaming = useChatStore((s) => s.isStreaming);
   const streamingMessageId = useChatStore((s) => s.streamingMessageId);
   const lastError = useChatStore((s) => s.lastError);
+  const lastFailedPrompt = useChatStore((s) => s.lastFailedPrompt);
 
+  const [showHistory, setShowHistory] = useState(false);
   const viewportEndRef = useRef<HTMLDivElement | null>(null);
   const documentHash = document?.metadata.documentHash;
 
-  const handleSelectThread = async (nextThreadId: string): Promise<void> => {
-    if (!documentHash || !nextThreadId) {
+  const refreshHistoryLists = useCallback(async () => {
+    try {
+      const [recentList, docList] = await Promise.all([
+        window.desktop.listRecentChatThreads(30),
+        documentHash
+          ? window.desktop.listChatThreads(documentHash)
+          : Promise.resolve(null),
+      ]);
+      useChatStore.getState().setRecentThreads(recentList);
+      if (docList) {
+        useChatStore.getState().setThreads(docList);
+      }
+    } catch {
+      // Non-blocking refresh
+    }
+  }, [documentHash]);
+
+  useEffect(() => {
+    void refreshHistoryLists();
+  }, [refreshHistoryLists]);
+
+  useEffect(() => {
+    if (showHistory) {
+      void refreshHistoryLists();
+    }
+  }, [showHistory, refreshHistoryLists]);
+
+  const cancelRunningStreamIfAny = useCallback(async (): Promise<void> => {
+    const requestId = useChatStore.getState().activeRequestId;
+    if (!requestId) {
       return;
     }
-    useChatStore.getState().setActiveThreadId(nextThreadId);
-    const loaded = await window.desktop.listChatMessages(
-      documentHash,
-      nextThreadId
-    );
-    useChatStore.getState().setMessages(loaded);
-  };
+    useChatStore.getState().cancelLocalStream();
+    try {
+      await window.desktop.cancelChatStream(requestId);
+    } catch {
+      // Stream may have already terminated
+    }
+  }, []);
 
-  const handleNewChat = async (): Promise<void> => {
+  const handleSelectThread = useCallback(
+    async (nextThreadId: string): Promise<void> => {
+      if (!documentHash || !nextThreadId) {
+        return;
+      }
+      await cancelRunningStreamIfAny();
+      useChatStore.getState().setActiveThreadId(nextThreadId);
+      const loaded = await window.desktop.listChatMessages(
+        documentHash,
+        nextThreadId
+      );
+      useChatStore.getState().setMessages(loaded);
+    },
+    [cancelRunningStreamIfAny, documentHash]
+  );
+
+  const handleNewChat = useCallback(async (): Promise<void> => {
     if (!documentHash) {
       return;
     }
+    await cancelRunningStreamIfAny();
+    const currentThreads = useChatStore.getState().threads;
     const created = await window.desktop.createChatThread(
       documentHash,
-      `Session ${threads.length + 1}`
+      `Session ${currentThreads.length + 1}`
     );
-    const currentThreads = useChatStore.getState().threads;
     useChatStore.getState().setThreads([created, ...currentThreads]);
     useChatStore.getState().setActiveThreadId(created.id);
     useChatStore.getState().setMessages([]);
     useChatStore.getState().clearError();
-  };
+    setShowHistory(false);
+  }, [cancelRunningStreamIfAny, documentHash]);
 
-  const handleSendMessage = useCallback(async (message: AppendMessage) => {
-    const prompt = extractAppendMessageText(message);
-    if (!prompt) {
+  const handleRenameThread = useCallback(
+    async (thread: ChatThreadRecord, nextTitle: string): Promise<void> => {
+      try {
+        const updated = await window.desktop.renameChatThread(
+          thread.documentHash,
+          thread.id,
+          nextTitle
+        );
+        if (updated) {
+          useChatStore.getState().upsertThread(updated);
+          void refreshHistoryLists();
+        }
+      } catch {
+        // Keep UI responsive
+      }
+    },
+    [refreshHistoryLists]
+  );
+
+  const handleDeleteThread = useCallback(
+    async (thread: ChatThreadRecord): Promise<void> => {
+      const isDeletingActive =
+        thread.documentHash === documentHash && thread.id === activeThreadId;
+      if (isDeletingActive) {
+        await cancelRunningStreamIfAny();
+      }
+      try {
+        await window.desktop.deleteChatThread(thread.documentHash, thread.id);
+        useChatStore.getState().removeThread(thread.id);
+
+        if (isDeletingActive && documentHash) {
+          const remaining = useChatStore.getState().threads;
+          const [nextThread] = remaining;
+          if (nextThread) {
+            useChatStore.getState().setActiveThreadId(nextThread.id);
+            const loaded = await window.desktop.listChatMessages(
+              documentHash,
+              nextThread.id
+            );
+            useChatStore.getState().setMessages(loaded);
+          } else {
+            const created = await window.desktop.createChatThread(
+              documentHash,
+              "Reading Session"
+            );
+            useChatStore.getState().setThreads([created]);
+            useChatStore.getState().setActiveThreadId(created.id);
+            useChatStore.getState().setMessages([]);
+          }
+        }
+        void refreshHistoryLists();
+      } catch {
+        // Keep UI responsive
+      }
+    },
+    [
+      activeThreadId,
+      cancelRunningStreamIfAny,
+      documentHash,
+      refreshHistoryLists,
+    ]
+  );
+
+  const handleOpenOtherDocThread = useCallback(
+    (thread: ChatThreadRecord) => {
+      if (thread.documentHash === documentHash) {
+        void handleSelectThread(thread.id);
+        return;
+      }
+      if (thread.filePath && onOpenDocumentAndThread) {
+        void onOpenDocumentAndThread(thread.filePath, thread.id);
+      }
+    },
+    [documentHash, handleSelectThread, onOpenDocumentAndThread]
+  );
+
+  const sendPromptText = useCallback(async (prompt: string) => {
+    const trimmedPrompt = prompt.trim();
+    if (!trimmedPrompt) {
       return;
     }
 
@@ -736,7 +1170,7 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
     if (!threadId) {
       const created = await window.desktop.createChatThread(
         docHash,
-        prompt.slice(0, 60)
+        trimmedPrompt.slice(0, 56)
       );
       threadId = created.id;
       const existingThreads = useChatStore.getState().threads;
@@ -778,8 +1212,9 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
       }
     }
 
+    const requestId = crypto.randomUUID();
     const optimisticUserMessage: ChatMessageRecord = {
-      content: prompt,
+      content: trimmedPrompt,
       contextSummary: {
         activeSentenceId: readingContext.tts.activeSentenceId,
         hasSelection: Boolean(readingContext.selection?.selectedText),
@@ -793,39 +1228,59 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
       threadId,
       toolCalls: [],
     };
-    useChatStore.getState().appendLocalUserMessage(optimisticUserMessage);
+    useChatStore
+      .getState()
+      .beginStreamRequest(requestId, optimisticUserMessage);
 
     try {
-      const { requestId } = await window.desktop.sendChatMessage({
+      await window.desktop.sendChatMessage({
         canvasSnapshotPngBase64,
         canvasSummary,
         documentHash: docHash,
         includeCanvasContext,
-        prompt,
+        prompt: trimmedPrompt,
         readingContext,
+        requestId,
         threadId,
       });
-      useChatStore.getState().setActiveRequestId(requestId);
     } catch (error) {
       useChatStore.getState().handleStreamEvent({
         error:
           error instanceof Error
             ? error.message
             : "Failed to send message to AI companion.",
-        requestId: "",
+        requestId,
+        threadId,
         type: "error",
       });
     }
   }, []);
 
-  const handleCancelRun = useCallback(async () => {
-    const requestId = useChatStore.getState().activeRequestId;
-    if (!requestId) {
+  const handleSendMessage = useCallback(
+    async (message: AppendMessage) => {
+      const prompt = extractAppendMessageText(message);
+      await sendPromptText(prompt);
+    },
+    [sendPromptText]
+  );
+
+  const handleRetryLastFailed = useCallback(() => {
+    const failed = useChatStore.getState().lastFailedPrompt;
+    if (!failed || useChatStore.getState().isStreaming) {
       return;
     }
-    await window.desktop.cancelChatStream(requestId);
-    useChatStore.getState().setActiveRequestId(null);
-  }, []);
+    // Remove the trailing unanswered optimistic user message before resending
+    const currentMsgs = useChatStore.getState().messages;
+    const lastMsg = currentMsgs.at(-1);
+    if (lastMsg?.role === "user" && lastMsg.content === failed) {
+      useChatStore.getState().setMessages(currentMsgs.slice(0, -1));
+    }
+    void sendPromptText(failed);
+  }, [sendPromptText]);
+
+  const handleCancelRun = useCallback(async () => {
+    await cancelRunningStreamIfAny();
+  }, [cancelRunningStreamIfAny]);
 
   const convertMessage = useCallback(
     (msg: ChatMessageRecord): ThreadMessageLike =>
@@ -895,6 +1350,36 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
     [chatModel, setSettings]
   );
 
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) ?? null,
+    [activeThreadId, threads]
+  );
+
+  const quickResumeThreads = useMemo(() => {
+    const currentNonEmpty = threads.filter(
+      (t) => t.id !== activeThreadId && (t.messageCount ?? 0) > 0
+    );
+    const otherDocs = recentThreads.filter(
+      (t) => t.documentHash !== documentHash
+    );
+    return [...currentNonEmpty, ...otherDocs];
+  }, [activeThreadId, documentHash, recentThreads, threads]);
+
+  const totalSavedChatCount = useMemo(() => {
+    const currentCount = threads.filter(
+      (t) => (t.messageCount ?? 0) > 0
+    ).length;
+    const otherCount = recentThreads.filter(
+      (t) => t.documentHash !== documentHash
+    ).length;
+    return currentCount + otherCount;
+  }, [documentHash, recentThreads, threads]);
+
+  const showConnectingPlaceholder = isStreaming && streamingMessageId === null;
+  const headerSubtitle = document
+    ? `Reading p. ${currentPage} of ${document.metadata.pageCount}`
+    : "Open a PDF to begin";
+
   return (
     <aside
       aria-label="AI Reading Companion"
@@ -903,212 +1388,204 @@ export const AiChatPanel = ({ className }: AiChatPanelProps) => {
         className
       )}
     >
-      {/* Clean macOS sidebar header */}
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-4 pt-3.5 pb-3 select-none [app-region:drag]">
-        <div className="min-w-0 flex-1 [app-region:no-drag]">
-          <div className="relative inline-flex max-w-full items-center">
-            <select
-              aria-label="Select chat thread"
-              className="text-foreground max-w-[180px] cursor-pointer appearance-none truncate rounded-md bg-transparent py-0.5 pr-5 text-[13px] font-semibold tracking-tight transition-colors outline-none hover:text-white disabled:cursor-default disabled:opacity-60"
-              disabled={!document || threads.length === 0}
-              onChange={(event) => {
-                void handleSelectThread(event.target.value);
-              }}
-              value={activeThreadId ?? ""}
-            >
-              {threads.length === 0 ? (
-                <option className="bg-[#1c1c1e]" value="">
-                  AI Companion
-                </option>
-              ) : (
-                threads.map((thread) => (
-                  <option
-                    className="bg-[#1c1c1e]"
-                    key={thread.id}
-                    value={thread.id}
-                  >
-                    {thread.title}
-                  </option>
-                ))
-              )}
-            </select>
-            {threads.length > 0 ? (
-              <ChevronDown
-                aria-hidden="true"
-                className="text-muted-foreground pointer-events-none absolute right-0.5 size-3"
-              />
-            ) : null}
-          </div>
-          <p className="text-muted-foreground truncate text-[11px]">
-            {document
-              ? `Reading p. ${currentPage} of ${document.metadata.pageCount}`
-              : "Open a PDF to begin"}
-          </p>
-        </div>
+      <ChatPanelHeader
+        activeThreadTitle={activeThread?.title ?? "AI Companion"}
+        hasDocument={Boolean(document)}
+        onClosePanel={() => setAiPanelOpen(false)}
+        onNewChat={() => {
+          void handleNewChat();
+        }}
+        onToggleHistory={() => setShowHistory((prev) => !prev)}
+        showHistory={showHistory}
+        subtitle={headerSubtitle}
+        totalSavedChatCount={totalSavedChatCount}
+      />
 
-        <div className="flex shrink-0 items-center gap-0.5 [app-region:no-drag]">
-          <TooltipIconButton
-            className="text-muted-foreground hover:text-foreground size-7 rounded-lg hover:bg-white/[0.07]"
-            disabled={!document}
-            onClick={() => {
-              void handleNewChat();
-            }}
-            tooltip="New session"
-          >
-            <MessageSquarePlus className="size-3.5" />
-          </TooltipIconButton>
+      {showHistory ? (
+        <ChatHistoryView
+          activeDocumentHash={documentHash}
+          activeThreadId={activeThreadId}
+          documentThreads={threads}
+          onClose={() => setShowHistory(false)}
+          onCreateNewChat={() => {
+            void handleNewChat();
+          }}
+          onDeleteThread={(thread) => {
+            void handleDeleteThread(thread);
+          }}
+          onOpenOtherDocThread={handleOpenOtherDocThread}
+          onRenameThread={(thread, nextTitle) => {
+            void handleRenameThread(thread, nextTitle);
+          }}
+          onSelectThread={(nextId) => {
+            void handleSelectThread(nextId);
+          }}
+          recentThreads={recentThreads}
+        />
+      ) : (
+        <AssistantRuntimeProvider runtime={runtime}>
+          <ComposerDraftSync runtime={runtime} />
 
-          <TooltipIconButton
-            className="text-muted-foreground hover:text-foreground size-7 rounded-lg hover:bg-white/[0.07]"
-            onClick={() => setAiPanelOpen(false)}
-            tooltip="Hide AI Companion"
-          >
-            <PanelRightClose className="size-3.5" />
-          </TooltipIconButton>
-        </div>
-      </header>
-
-      <AssistantRuntimeProvider runtime={runtime}>
-        <ComposerDraftSync runtime={runtime} />
-
-        <ThreadPrimitive.Root className="relative flex min-h-0 flex-1 flex-col">
-          <ThreadPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-            <ThreadPrimitive.Empty>
-              <div className="flex h-full flex-col justify-center gap-5 py-6">
-                <div className="space-y-2 px-1">
-                  <div className="text-foreground/90 flex size-9 items-center justify-center rounded-2xl bg-white/[0.07]">
-                    <Sparkles className="size-4" />
+          <ThreadPrimitive.Root className="relative flex min-h-0 flex-1 flex-col">
+            <ThreadPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+              <ThreadPrimitive.Empty>
+                <div className="flex min-h-full flex-col justify-center gap-5 py-4">
+                  <div className="space-y-2 px-1">
+                    <div className="text-foreground/90 flex size-9 items-center justify-center rounded-2xl bg-white/[0.07]">
+                      <Sparkles className="size-4" />
+                    </div>
+                    <h2 className="text-foreground text-[15px] font-semibold tracking-tight">
+                      {document
+                        ? document.metadata.title
+                        : "AI Study Companion"}
+                    </h2>
+                    <p className="text-muted-foreground text-xs leading-relaxed">
+                      {document
+                        ? "Ask questions grounded in your current page, inspect equations or charts, or map ideas on the Concept Canvas."
+                        : "Open any PDF paper or book for page-aware discussion, citations, synchronized TTS, and concept mapping."}
+                    </p>
                   </div>
-                  <h2 className="text-foreground text-[15px] font-semibold tracking-tight">
-                    {document ? document.metadata.title : "AI Study Companion"}
-                  </h2>
-                  <p className="text-muted-foreground text-xs leading-relaxed">
-                    {document
-                      ? "Ask questions grounded in your current page, inspect equations or charts, or map ideas on the Concept Canvas."
-                      : "Open any PDF paper or book for page-aware discussion, citations, synchronized TTS, and concept mapping."}
-                  </p>
-                </div>
 
-                {document ? (
-                  <PromptSuggestions
-                    data={STARTER_SUGGESTIONS}
-                    onSelect={(_suggestion, prompt) => {
-                      useChatStore.getState().setPendingPromptDraft(prompt);
-                    }}
-                    variant="cards"
+                  {document ? (
+                    <PromptSuggestions
+                      data={STARTER_SUGGESTIONS}
+                      onSelect={(_suggestion, prompt) => {
+                        useChatStore.getState().setPendingPromptDraft(prompt);
+                      }}
+                      variant="cards"
+                    />
+                  ) : null}
+
+                  <RecentChatsQuickList
+                    activeDocumentHash={documentHash}
+                    onOpenAllHistory={() => setShowHistory(true)}
+                    onSelect={handleOpenOtherDocThread}
+                    threads={quickResumeThreads}
                   />
-                ) : null}
-              </div>
-            </ThreadPrimitive.Empty>
+                </div>
+              </ThreadPrimitive.Empty>
 
-            <ThreadPrimitive.Messages>
-              {({ message }) =>
-                message.role === "user" ? (
-                  <UserMessageItem />
-                ) : (
-                  <AssistantMessageItem />
-                )
-              }
-            </ThreadPrimitive.Messages>
+              <ThreadPrimitive.Messages>
+                {({ message }) =>
+                  message.role === "user" ? (
+                    <UserMessageItem />
+                  ) : (
+                    <AssistantMessageItem />
+                  )
+                }
+              </ThreadPrimitive.Messages>
 
-            <div ref={viewportEndRef} />
-          </ThreadPrimitive.Viewport>
+              {showConnectingPlaceholder ? (
+                <div className="mb-5 flex items-start gap-2.5">
+                  <AgentAvatar />
+                  <div className="min-w-0 flex-1 rounded-2xl bg-white/[0.045] px-3.5 py-3">
+                    <div className="text-muted-foreground flex items-center gap-2 py-0.5 text-xs">
+                      <Loader2 className="text-muted-foreground size-3.5 animate-spin" />
+                      <span className="shimmer motion-reduce:animate-none">
+                        Connecting to model…
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
 
-          {/* Floating scroll-to-bottom trigger from @assistant-ui */}
-          <ThreadPrimitive.ScrollToBottom asChild>
-            <TooltipIconButton
-              className="text-foreground absolute right-4 bottom-36 z-10 size-7 rounded-full border border-white/[0.1] bg-[#222226]/90 shadow-lg backdrop-blur-md hover:bg-[#2c2c32] disabled:invisible"
-              tooltip="Scroll to latest"
-            >
-              <ArrowDown className="size-3.5" />
-            </TooltipIconButton>
-          </ThreadPrimitive.ScrollToBottom>
+              <div ref={viewportEndRef} />
+            </ThreadPrimitive.Viewport>
 
-          {lastError ? (
-            <div
-              className="bg-negative/12 text-negative mx-3.5 mb-2 flex items-start gap-2 rounded-xl px-3 py-2 text-xs"
-              role="alert"
-            >
-              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 break-words">{lastError}</span>
-              <button
-                aria-label="Dismiss error"
-                className="hover:bg-negative/20 cursor-pointer rounded-md p-0.5"
-                onClick={() => useChatStore.getState().clearError()}
-                type="button"
+            {/* Floating scroll-to-bottom trigger from @assistant-ui */}
+            <ThreadPrimitive.ScrollToBottom asChild>
+              <TooltipIconButton
+                className="text-foreground absolute right-4 bottom-36 z-10 size-7 rounded-full border border-white/[0.1] bg-[#222226]/90 shadow-lg backdrop-blur-md hover:bg-[#2c2c32] disabled:invisible"
+                tooltip="Scroll to latest"
               >
-                <X className="size-3" />
-              </button>
-            </div>
-          ) : null}
+                <ArrowDown className="size-3.5" />
+              </TooltipIconButton>
+            </ThreadPrimitive.ScrollToBottom>
 
-          {/* Recessed macOS glass composer */}
-          <div className="shrink-0 px-3.5 pt-1 pb-3.5">
-            {document ? (
-              <ContextBar
-                currentPage={currentPage}
-                visiblePages={visiblePages}
+            {lastError ? (
+              <ChatErrorBanner
+                error={lastError}
+                isStreaming={isStreaming}
+                lastFailedPrompt={lastFailedPrompt}
+                onDismiss={() => useChatStore.getState().clearError()}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onRetry={handleRetryLastFailed}
               />
             ) : null}
 
-            <ComposerPrimitive.Root className="flex flex-col rounded-2xl bg-black/30 ring-1 ring-white/[0.08] transition-shadow focus-within:ring-white/[0.2]">
-              <ComposerPrimitive.Input
-                aria-label="Ask AI reading companion"
-                className="text-foreground placeholder:text-muted-foreground/75 max-h-36 min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-3 pb-1.5 text-[13px] leading-relaxed focus:outline-none disabled:opacity-45"
-                maxRows={6}
-                placeholder={
-                  document ? "Type something…" : "Open a PDF to start chatting…"
-                }
-                submitMode="enter"
-              />
+            {/* Recessed macOS glass composer */}
+            <div className="shrink-0 px-3.5 pt-1 pb-3.5">
+              {document ? (
+                <ContextBar
+                  currentPage={currentPage}
+                  visiblePages={visiblePages}
+                />
+              ) : null}
 
-              <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <SearchableModelPicker
-                    align="start"
-                    allowCustom
-                    ariaLabel="Select chat model"
-                    onSelect={(option) => {
-                      void handleSelectComposerModel(option);
-                    }}
-                    onSelectCustom={(customId) => {
-                      void handleSelectCustomComposerModel(customId);
-                    }}
-                    options={chatModelOptions}
-                    searchPlaceholder="Search chat models…"
-                    side="top"
-                    value={makeOptionKey(chatModel.provider, chatModel.modelId)}
-                    variant="pill"
-                  />
+              <ComposerPrimitive.Root className="flex flex-col rounded-2xl bg-black/30 ring-1 ring-white/[0.08] transition-shadow focus-within:ring-white/[0.2]">
+                <ComposerPrimitive.Input
+                  aria-label="Ask AI reading companion"
+                  className="text-foreground placeholder:text-muted-foreground/75 max-h-36 min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-3 pb-1.5 text-[13px] leading-relaxed focus:outline-none disabled:opacity-45"
+                  maxRows={6}
+                  placeholder={
+                    document
+                      ? "Type something…"
+                      : "Open a PDF to start chatting…"
+                  }
+                  submitMode="enter"
+                />
 
-                  <RagStatusPill
-                    documentHash={documentHash}
-                    ragStatus={ragStatus}
-                  />
+                <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <SearchableModelPicker
+                      align="start"
+                      allowCustom
+                      ariaLabel="Select chat model"
+                      onSelect={(option) => {
+                        void handleSelectComposerModel(option);
+                      }}
+                      onSelectCustom={(customId) => {
+                        void handleSelectCustomComposerModel(customId);
+                      }}
+                      options={chatModelOptions}
+                      searchPlaceholder="Search chat models…"
+                      side="top"
+                      value={makeOptionKey(
+                        chatModel.provider,
+                        chatModel.modelId
+                      )}
+                      variant="pill"
+                    />
+
+                    <RagStatusPill
+                      documentHash={documentHash}
+                      ragStatus={ragStatus}
+                    />
+                  </div>
+
+                  {isStreaming ? (
+                    <ComposerPrimitive.Cancel
+                      aria-label="Stop generating response"
+                      className="text-foreground inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/[0.14] transition-colors hover:bg-white/[0.22]"
+                      title="Stop generating"
+                    >
+                      <Square className="size-3 fill-current" />
+                    </ComposerPrimitive.Cancel>
+                  ) : (
+                    <ComposerPrimitive.Send
+                      aria-label="Send message"
+                      className="bg-foreground text-background disabled:text-muted-foreground/60 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-[background-color,scale,opacity] duration-150 hover:bg-white active:scale-[0.94] disabled:bg-white/[0.08]"
+                      title="Send message (Enter)"
+                    >
+                      <ArrowUp className="size-3.5 stroke-[2.25]" />
+                    </ComposerPrimitive.Send>
+                  )}
                 </div>
-
-                {isStreaming ? (
-                  <ComposerPrimitive.Cancel
-                    aria-label="Stop generating response"
-                    className="text-foreground inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/[0.14] transition-colors hover:bg-white/[0.22]"
-                    title="Stop generating"
-                  >
-                    <Square className="size-3 fill-current" />
-                  </ComposerPrimitive.Cancel>
-                ) : (
-                  <ComposerPrimitive.Send
-                    aria-label="Send message"
-                    className="bg-foreground text-background disabled:text-muted-foreground/60 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-[background-color,scale,opacity] duration-150 hover:bg-white active:scale-[0.94] disabled:bg-white/[0.08]"
-                    title="Send message (Enter)"
-                  >
-                    <ArrowUp className="size-3.5 stroke-[2.25]" />
-                  </ComposerPrimitive.Send>
-                )}
-              </div>
-            </ComposerPrimitive.Root>
-          </div>
-        </ThreadPrimitive.Root>
-      </AssistantRuntimeProvider>
+              </ComposerPrimitive.Root>
+            </div>
+          </ThreadPrimitive.Root>
+        </AssistantRuntimeProvider>
+      )}
     </aside>
   );
 };

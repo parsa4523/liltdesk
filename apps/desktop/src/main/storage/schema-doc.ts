@@ -93,6 +93,8 @@ export const chatMessages = sqliteTable("chat_messages", {
   contextSummaryJson: text("context_summary_json"),
   createdAt: integer("created_at").notNull(),
   id: text("id").primaryKey(),
+  partsJson: text("parts_json"),
+  reasoning: text("reasoning"),
   role: text("role").notNull(),
   threadId: text("thread_id")
     .notNull()
@@ -279,6 +281,8 @@ export const chatMessageSelectSchema: z.ZodType<ChatMessageRow> = z.object({
   contextSummaryJson: z.string().nullable(),
   createdAt: z.number().int(),
   id: z.string().min(1),
+  partsJson: z.string().nullable(),
+  reasoning: z.string().nullable(),
   role: z.string(),
   threadId: z.string().min(1),
   toolCallsJson: z.string(),
@@ -289,6 +293,8 @@ export const chatMessageInsertSchema: z.ZodType<NewChatMessageRow> = z.object({
   contextSummaryJson: z.string().nullable().optional(),
   createdAt: z.number().int(),
   id: z.string().min(1),
+  partsJson: z.string().nullable().optional(),
+  reasoning: z.string().nullable().optional(),
   role: z.string(),
   threadId: z.string().min(1),
   toolCallsJson: z.string(),

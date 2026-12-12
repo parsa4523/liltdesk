@@ -164,9 +164,9 @@ export const TopBar = ({ onOpenPdf }: TopBarProps) => {
   }
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-black/[0.07] bg-white/95 px-4 text-zinc-900 select-none [app-region:drag]">
+    <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-black/[0.07] bg-white/95 px-4 text-zinc-900 select-none">
       {/* Left: Document Title & Live Index Status */}
-      <div className="flex min-w-0 flex-1 items-center gap-2.5 [app-region:no-drag]">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {document ? (
           <>
             <span
@@ -199,7 +199,7 @@ export const TopBar = ({ onOpenPdf }: TopBarProps) => {
 
       {/* Center: Tactile Paper-Chrome Page & Zoom Controls */}
       {document ? (
-        <div className="flex shrink-0 items-center gap-2 [app-region:no-drag]">
+        <div className="flex shrink-0 items-center gap-2">
           <form
             className="flex h-7.5 items-center gap-1 rounded-full bg-zinc-900/[0.045] px-2.5 text-xs"
             onSubmit={handlePageSubmit}
@@ -261,7 +261,7 @@ export const TopBar = ({ onOpenPdf }: TopBarProps) => {
       ) : null}
 
       {/* Right: Listen Toggle, Search, and Signature Dark Canvas Pill */}
-      <div className="flex shrink-0 items-center justify-end gap-1.5 [app-region:no-drag]">
+      <div className="flex shrink-0 items-center justify-end gap-1.5">
         {document ? (
           <button
             aria-label="Toggle Listen Mode"

@@ -571,9 +571,9 @@ export const TocSidebar = ({
         className
       )}
     >
-      {/* Clean macOS inspector header */}
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-4 pt-3.5 pb-3 [app-region:drag]">
-        <div className="min-w-0 flex-1 [app-region:no-drag]">
+      {/* Clean inspector header */}
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
+        <div className="min-w-0 flex-1">
           <h2 className="text-foreground truncate text-[13px] font-semibold tracking-tight">
             {document ? document.metadata.title : "Library"}
           </h2>
@@ -582,7 +582,7 @@ export const TocSidebar = ({
           </p>
         </div>
 
-        <div className="shrink-0 [app-region:no-drag]">
+        <div className="shrink-0">
           <TooltipIconButton
             className="text-muted-foreground hover:text-foreground size-7 rounded-lg hover:bg-white/[0.07]"
             onClick={() => setTocOpen(false)}

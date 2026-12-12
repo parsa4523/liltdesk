@@ -326,6 +326,15 @@ describe("Local Storage Suite", () => {
     const assistantMsg = dbManager.appendChatMessage({
       content: "Initial draft...",
       documentHash: docHash,
+      parts: [
+        {
+          text: "Checking variance scaling of dot products.",
+          type: "reasoning",
+        },
+        { toolCallId: "tc_1", type: "tool-call" },
+        { text: "Initial draft...", type: "text" },
+      ],
+      reasoning: "Checking variance scaling of dot products.",
       role: "assistant",
       threadId: thread.id,
       toolCalls: [
@@ -340,6 +349,15 @@ describe("Local Storage Suite", () => {
 
     const updated = dbManager.updateChatMessage(docHash, assistantMsg.id, {
       content: "To keep dot product variance unit-scaled.",
+      parts: [
+        {
+          text: "Dot products grow linearly with d_k, so divide by sqrt(d_k).",
+          type: "reasoning",
+        },
+        { toolCallId: "tc_1", type: "tool-call" },
+        { text: "To keep dot product variance unit-scaled.", type: "text" },
+      ],
+      reasoning: "Dot products grow linearly with d_k, so divide by sqrt(d_k).",
       toolCalls: [
         {
           args: { query: "sqrt(d_k)" },
@@ -352,10 +370,47 @@ describe("Local Storage Suite", () => {
     });
 
     expect(updated?.content).toBe("To keep dot product variance unit-scaled.");
+    expect(updated?.reasoning).toContain("divide by sqrt(d_k)");
     const messages = dbManager.listChatMessages(docHash, thread.id);
     expect(messages).toHaveLength(2);
     expect(messages[0]?.id).toBe(userMsg.id);
     expect(messages[1]?.toolCalls[0]?.status).toBe("complete");
+    expect(messages[1]?.reasoning).toContain("divide by sqrt(d_k)");
+    expect(messages[1]?.parts?.map((p) => p.type)).toEqual([
+      "reasoning",
+      "tool-call",
+      "text",
+    ]);
+
+    // Enriched thread summaries, auto-titling, rename, cross-doc history & delete
+    const listedThreads = dbManager.listChatThreads(docHash);
+    expect(listedThreads[0]?.messageCount).toBe(2);
+    expect(listedThreads[0]?.lastMessagePreview).toContain("unit-scaled");
+
+    const recentThreads = dbManager.listRecentChatThreads(10);
+    expect(recentThreads).toHaveLength(1);
+    expect(recentThreads[0]?.documentTitle).toBe("Attention Is All You Need");
+
+    const renamed = dbManager.renameChatThread(
+      docHash,
+      thread.id,
+      "Variance Scaling Discussion"
+    );
+    expect(renamed?.title).toBe("Variance Scaling Discussion");
+
+    const defaultThread = dbManager.createChatThread(
+      docHash,
+      "Reading Session"
+    );
+    const autoTitled = dbManager.autoTitleChatThreadIfDefault(
+      docHash,
+      defaultThread.id,
+      "Explain why multi-head attention uses parallel projections"
+    );
+    expect(autoTitled?.title).toContain("Explain why multi-head attention");
+
+    dbManager.deleteChatThread(docHash, defaultThread.id);
+    expect(dbManager.listChatThreads(docHash)).toHaveLength(1);
   });
 
   it("persists settings with deep merge over defaults", () => {

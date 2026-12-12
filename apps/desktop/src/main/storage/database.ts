@@ -8,6 +8,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 
 import type {
+  ChatMessagePart,
   ChatMessageRecord,
   ChatThreadRecord,
   ChatToolCallState,
@@ -102,6 +103,8 @@ export interface AppendChatMessageInput {
   threadId: string;
   role: "user" | "assistant" | "system";
   content: string;
+  reasoning?: string;
+  parts?: ChatMessagePart[];
   toolCalls?: ChatToolCallState[];
   contextSummary?: ChatMessageRecord["contextSummary"];
   createdAt?: number;
@@ -109,6 +112,8 @@ export interface AppendChatMessageInput {
 
 export interface UpdateChatMessagePatch {
   content?: string;
+  reasoning?: string;
+  parts?: ChatMessagePart[];
   toolCalls?: ChatToolCallState[];
 }
 
@@ -254,6 +259,9 @@ const mapChatMessageRow = (
         null
       )
     : null;
+  const parsedParts = row.partsJson
+    ? parseJsonSafe<ChatMessagePart[] | null>(row.partsJson, null)
+    : null;
 
   return {
     content: row.content,
@@ -261,10 +269,27 @@ const mapChatMessageRow = (
     createdAt: row.createdAt,
     documentHash,
     id: row.id,
+    parts: parsedParts ?? undefined,
+    reasoning: row.reasoning ?? undefined,
     role: row.role as ChatMessageRecord["role"],
     threadId: row.threadId,
     toolCalls: parseJsonSafe<ChatToolCallState[]>(row.toolCallsJson, []),
   };
+};
+
+const DEFAULT_THREAD_TITLE_RE =
+  /^(?:reading session|new conversation|session \d+)$/iu;
+const WHITESPACE_COLLAPSE_RE = /\s+/gu;
+
+const deriveThreadTitleFromPrompt = (prompt: string): string => {
+  const cleaned = prompt.replaceAll(WHITESPACE_COLLAPSE_RE, " ").trim();
+  if (!cleaned) {
+    return "Reading Session";
+  }
+  if (cleaned.length <= 56) {
+    return cleaned;
+  }
+  return `${cleaned.slice(0, 55).trimEnd()}…`;
 };
 
 export class DatabaseManager {
@@ -871,7 +896,77 @@ export class DatabaseManager {
       .from(chatThreads)
       .orderBy(desc(chatThreads.updatedAt))
       .all();
-    return rows.map((row) => mapChatThreadRow(documentHash, row));
+
+    if (rows.length === 0) {
+      return [];
+    }
+
+    const messageRows = db
+      .select({
+        content: chatMessages.content,
+        createdAt: chatMessages.createdAt,
+        role: chatMessages.role,
+        threadId: chatMessages.threadId,
+      })
+      .from(chatMessages)
+      .orderBy(desc(chatMessages.createdAt), desc(sql`rowid`))
+      .all();
+
+    const statsByThread = new Map<
+      string,
+      { count: number; lastPreview?: string }
+    >();
+    for (const msg of messageRows) {
+      const existing = statsByThread.get(msg.threadId) ?? { count: 0 };
+      existing.count += 1;
+      if (!existing.lastPreview && msg.content.trim().length > 0) {
+        const compact = msg.content
+          .replaceAll(WHITESPACE_COLLAPSE_RE, " ")
+          .trim();
+        existing.lastPreview =
+          compact.length > 96 ? `${compact.slice(0, 95).trimEnd()}…` : compact;
+      }
+      statsByThread.set(msg.threadId, existing);
+    }
+
+    return rows.map((row) => {
+      const stats = statsByThread.get(row.id);
+      return {
+        ...mapChatThreadRow(documentHash, row),
+        lastMessagePreview: stats?.lastPreview,
+        messageCount: stats?.count ?? 0,
+      };
+    });
+  }
+
+  listRecentChatThreads(limit = 30): ChatThreadRecord[] {
+    const recentDocs = this.listRecentDocuments(25);
+    const aggregated: ChatThreadRecord[] = [];
+
+    for (const doc of recentDocs) {
+      const dbFile = this.paths.getDocumentIndexDbFile(doc.documentHash);
+      if (!this.docHandles.has(doc.documentHash) && !fs.existsSync(dbFile)) {
+        continue;
+      }
+      try {
+        const docThreads = this.listChatThreads(doc.documentHash);
+        for (const thread of docThreads) {
+          if ((thread.messageCount ?? 0) === 0) {
+            continue;
+          }
+          aggregated.push({
+            ...thread,
+            documentTitle: doc.title,
+            filePath: doc.filePath,
+          });
+        }
+      } catch {
+        // Ignore unreadable/corrupt per-doc DBs during cross-doc scan
+      }
+    }
+
+    aggregated.sort((a, b) => b.updatedAt - a.updatedAt);
+    return aggregated.slice(0, limit);
   }
 
   createChatThread(
@@ -891,7 +986,69 @@ export class DatabaseManager {
     };
 
     db.insert(chatThreads).values(row).run();
-    return mapChatThreadRow(documentHash, row);
+    return {
+      ...mapChatThreadRow(documentHash, row),
+      messageCount: 0,
+    };
+  }
+
+  renameChatThread(
+    documentHash: string,
+    threadId: string,
+    title: string
+  ): ChatThreadRecord | null {
+    const trimmed = title.replaceAll(WHITESPACE_COLLAPSE_RE, " ").trim();
+    if (!trimmed) {
+      return null;
+    }
+    const { db } = this.getDocHandle(documentHash);
+    const existing = db
+      .select()
+      .from(chatThreads)
+      .where(eq(chatThreads.id, threadId))
+      .get();
+    if (!existing) {
+      return null;
+    }
+    const updatedAt = Date.now();
+    db.update(chatThreads)
+      .set({ title: trimmed, updatedAt })
+      .where(eq(chatThreads.id, threadId))
+      .run();
+
+    const refreshed = this.listChatThreads(documentHash).find(
+      (item) => item.id === threadId
+    );
+    return (
+      refreshed ?? {
+        ...mapChatThreadRow(documentHash, existing),
+        title: trimmed,
+        updatedAt,
+      }
+    );
+  }
+
+  autoTitleChatThreadIfDefault(
+    documentHash: string,
+    threadId: string,
+    prompt: string
+  ): ChatThreadRecord | null {
+    const { db } = this.getDocHandle(documentHash);
+    const existing = db
+      .select()
+      .from(chatThreads)
+      .where(eq(chatThreads.id, threadId))
+      .get();
+    if (!existing || !DEFAULT_THREAD_TITLE_RE.test(existing.title.trim())) {
+      return null;
+    }
+    const derived = deriveThreadTitleFromPrompt(prompt);
+    return this.renameChatThread(documentHash, threadId, derived);
+  }
+
+  deleteChatThread(documentHash: string, threadId: string): void {
+    const { db } = this.getDocHandle(documentHash);
+    db.delete(chatThreads).where(eq(chatThreads.id, threadId)).run();
   }
 
   listChatMessages(
@@ -920,6 +1077,8 @@ export class DatabaseManager {
         : null,
       createdAt: now,
       id,
+      partsJson: input.parts ? JSON.stringify(input.parts) : null,
+      reasoning: input.reasoning ?? null,
       role: input.role,
       threadId: input.threadId,
       toolCallsJson: JSON.stringify(input.toolCalls ?? []),
@@ -954,6 +1113,12 @@ export class DatabaseManager {
 
     const nextContent =
       patch.content === undefined ? existing.content : patch.content;
+    const nextReasoning =
+      patch.reasoning === undefined ? existing.reasoning : patch.reasoning;
+    const nextPartsJson =
+      patch.parts === undefined
+        ? existing.partsJson
+        : JSON.stringify(patch.parts);
     const nextToolCallsJson =
       patch.toolCalls === undefined
         ? existing.toolCallsJson
@@ -963,6 +1128,8 @@ export class DatabaseManager {
       tx.update(chatMessages)
         .set({
           content: nextContent,
+          partsJson: nextPartsJson,
+          reasoning: nextReasoning,
           toolCallsJson: nextToolCallsJson,
         })
         .where(eq(chatMessages.id, messageId))
