@@ -1,18 +1,21 @@
+import type { BlockType } from "../../shared/types/document";
 import type { RawPageInput, RawTextFragment } from "./layout-analyzer";
 
 /**
- * Reading-order helper around Docling's layout model (via `docling.rs`).
+ * Reading-order and semantic-region helper around Docling's layout model (via
+ * `docling.rs`).
  *
- * Docling only ORDERS the fragments this app extracts with pdf.js; it never
- * decides what the text is. Every fragment survives, with its own box, font and
- * style flags, so sentence segmentation, word boxes and TTS are untouched.
+ * Docling ORDERS and LABELS the fragments this app extracts with pdf.js; it
+ * never decides what the text is. Every fragment survives, with its own box,
+ * font and style flags, so word boxes and TTS highlighting are untouched.
  *
- * Docling's own structure does most of the work. It labels page furniture, it
- * gives a paragraph that runs over a page break one box per page, and it orders
- * every region. The one gap is a paragraph that continues in the other column of
- * the same page: that is one item with a single box which covers only its first
- * part. The lines such a box misses are attached to the item whose text they
- * continue.
+ * Docling's own structure does most of the work. It labels page furniture,
+ * headings (with hierarchy levels), captions, footnotes, tables, code and
+ * formulas, gives a paragraph that runs over a page break one box per page,
+ * and orders every region. The one gap is a paragraph that continues in the
+ * other column of the same page: that is one item with a single box which
+ * covers only its first part. The lines such a box misses are attached to the
+ * item whose text they continue.
  */
 
 /** A region in PDF points, origin bottom-left, the frame Docling reports. */
@@ -21,6 +24,8 @@ export interface DoclingRegion {
   contentLayer?: string;
   /** Docling's label, such as `text`, `section_header` or `page_footer`. */
   label?: string;
+  /** 1-based heading level from Docling's HeadingHierarchyModel, when present. */
+  level?: number;
   pageNumber: number;
   /** Only text items carry text; tables and pictures do not. */
   text?: string;
@@ -47,6 +52,7 @@ interface DoclingNode {
   children?: { $ref: string }[];
   content_layer?: string;
   label?: string;
+  level?: number;
   prov?: DoclingProvenance[];
   self_ref?: string;
   text?: string;
@@ -55,7 +61,11 @@ interface DoclingNode {
 interface DoclingDocumentLike {
   [key: string]: unknown;
   body?: DoclingNode;
+  furniture?: DoclingNode;
 }
+
+const STANDALONE_PAGE_NUM_RE =
+  /^(?:(?:page|p\.?)\s*)?\d{1,5}(?:\s*(?:of|\/)\s*\d{1,5})?$|^[—–-]\s*\d{1,5}\s*[—–-]$|^[ivxlcdm]{1,5}$/iu;
 
 /**
  * Structure-tree positions are small, dense integers starting at 0. Starting
@@ -131,7 +141,7 @@ export const listDoclingRegions = (
   const ordered: DoclingRegion[] = [];
   const seen = new Set<string>();
 
-  const visit = (node: DoclingNode): void => {
+  const visit = (node: DoclingNode, defaultContentLayer?: string): void => {
     for (const child of node.children ?? []) {
       const ref = child.$ref;
       if (!ref || seen.has(ref)) {
@@ -142,13 +152,20 @@ export const listDoclingRegions = (
       if (!hit) {
         continue;
       }
+      const contentLayer = hit.content_layer ?? defaultContentLayer;
+      const level =
+        typeof hit.level === "number" &&
+        Number.isFinite(hit.level) &&
+        hit.level >= 1
+          ? Math.trunc(hit.level)
+          : undefined;
       for (const prov of hit.prov ?? []) {
         if (!isCompleteBox(prov)) {
           continue;
         }
         const [start, end] = prov.charspan ?? [];
-        ordered.push({
-          contentLayer: hit.content_layer,
+        const entry: DoclingRegion = {
+          contentLayer,
           label: hit.label,
           pageNumber: prov.page_no,
           text:
@@ -159,16 +176,67 @@ export const listDoclingRegions = (
           x1: prov.bbox.r,
           y0: prov.bbox.b,
           y1: prov.bbox.t,
-        });
+        };
+        if (level !== undefined) {
+          entry.level = level;
+        }
+        ordered.push(entry);
       }
-      visit(hit);
+      visit(hit, contentLayer);
     }
   };
 
   if (doc.body) {
     visit(doc.body);
   }
+  if (doc.furniture) {
+    visit(doc.furniture, "furniture");
+  }
   return ordered;
+};
+
+const DOCLING_LABEL_TO_BLOCK_TYPE: Readonly<Record<string, BlockType>> = {
+  bibliography: "references",
+  caption: "caption",
+  code: "code",
+  footnote: "footnote",
+  formula: "math",
+  list_item: "list_item",
+  paragraph: "body",
+  reference: "references",
+  section_header: "heading",
+  table: "table",
+  text: "body",
+  title: "title",
+};
+
+/**
+ * Maps a Docling region's semantic label / content layer onto this app's
+ * `BlockType`. Returns `undefined` for non-textual or ambiguous container
+ * regions (such as `picture`) so the downstream layout analyzer falls back to
+ * its own heuristics for any fragments inside them.
+ */
+export const mapDoclingRegionToBlockType = (
+  region: DoclingRegion
+): BlockType | undefined => {
+  const normalizedLabel = region.label?.trim().toLowerCase();
+  const isFurniture =
+    region.contentLayer?.trim().toLowerCase() === "furniture" ||
+    normalizedLabel === "page_header" ||
+    normalizedLabel === "page_footer";
+
+  if (isFurniture) {
+    const trimmedText = region.text?.trim() ?? "";
+    const isPageNum =
+      trimmedText.length > 0 &&
+      trimmedText.length <= 16 &&
+      STANDALONE_PAGE_NUM_RE.test(trimmedText);
+    return isPageNum ? "page_number" : "header_footer";
+  }
+
+  return normalizedLabel
+    ? DOCLING_LABEL_TO_BLOCK_TYPE[normalizedLabel]
+    : undefined;
 };
 
 /**
@@ -416,10 +484,37 @@ export const orderByDoclingReadingOrder = (
     const firstInColumn: RawTextFragment[][] = pageRegions.map(() => []);
     const loose: RawTextFragment[] = [];
 
+    const regionMeta = pageRegions.map((region, rank) => ({
+      blockType: mapDoclingRegionToBlockType(region),
+      headingLevel:
+        region.label?.trim().toLowerCase() === "section_header"
+          ? region.level
+          : undefined,
+      regionId: `p${page.pageNumber}_r${rank}`,
+    }));
+
+    const attachRegionMeta = (
+      fragment: RawTextFragment,
+      rank: number
+    ): RawTextFragment => {
+      const meta = regionMeta[rank];
+      if (!meta) {
+        return fragment;
+      }
+      return {
+        ...fragment,
+        ...(meta.blockType ? { doclingBlockType: meta.blockType } : {}),
+        ...(meta.headingLevel === undefined
+          ? {}
+          : { doclingHeadingLevel: meta.headingLevel }),
+        doclingRegionId: meta.regionId,
+      };
+    };
+
     for (const fragment of page.fragments) {
       const rank = regionRankOf(fragment, page, pageRegions);
       if (rank >= 0) {
-        own[rank]?.push(fragment);
+        own[rank]?.push(attachRegionMeta(fragment, rank));
       } else {
         loose.push(fragment);
       }
@@ -428,7 +523,11 @@ export const orderByDoclingReadingOrder = (
     for (const block of groupIntoBlocks(loose, page)) {
       const continued = rankOfContinuation(block, regions, pageRegions);
       if (continued >= 0) {
-        after[continued]?.push(...block.fragments);
+        after[continued]?.push(
+          ...block.fragments.map((fragment) =>
+            attachRegionMeta(fragment, continued)
+          )
+        );
         continue;
       }
       const above = rankAbove(block, page, pageRegions);

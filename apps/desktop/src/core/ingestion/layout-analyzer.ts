@@ -16,6 +16,12 @@ import { normalizeForSpeech } from "./text-normalizer";
 
 export interface RawTextFragment {
   bbox: NormalizedRect;
+  /** Semantic block type supplied by an ML layout model (e.g. Docling). */
+  doclingBlockType?: BlockType;
+  /** 1-based heading level from Docling's HeadingHierarchyModel, when present. */
+  doclingHeadingLevel?: number;
+  /** Stable per-page region identifier from Docling so adjacent regions stay distinct blocks. */
+  doclingRegionId?: string;
   fontName: string;
   fontSize: number;
   isBold: boolean;
@@ -49,6 +55,9 @@ interface VisualLine {
   bbox: NormalizedRect;
   chromeType?: "header_footer" | "page_number";
   columnIndex: number;
+  doclingBlockType?: BlockType;
+  doclingHeadingLevel?: number;
+  doclingRegionId?: string;
   fontSize: number;
   fragments: RawTextFragment[];
   isBold: boolean;
@@ -63,6 +72,8 @@ interface VisualLine {
 interface AssembledBlock {
   bbox: NormalizedRect;
   columnIndex: number;
+  doclingBlockType?: BlockType;
+  doclingHeadingLevel?: number;
   fontSize: number;
   forcedType?: BlockType;
   isBold: boolean;
@@ -236,6 +247,9 @@ const makeVisualLine = (
   let monoChars = 0;
   let minStructOrder: number | undefined;
   let structRole: string | undefined;
+  let doclingBlockType: BlockType | undefined;
+  let doclingHeadingLevel: number | undefined;
+  let doclingRegionId: string | undefined;
 
   for (const frag of sorted) {
     const len = Math.max(1, frag.text.trim().length);
@@ -259,11 +273,26 @@ const makeVisualLine = (
     if (!structRole && frag.structRole) {
       ({ structRole } = frag);
     }
+    if (!doclingBlockType && frag.doclingBlockType) {
+      ({ doclingBlockType } = frag);
+    }
+    if (
+      doclingHeadingLevel === undefined &&
+      frag.doclingHeadingLevel !== undefined
+    ) {
+      ({ doclingHeadingLevel } = frag);
+    }
+    if (!doclingRegionId && frag.doclingRegionId) {
+      ({ doclingRegionId } = frag);
+    }
   }
 
   return {
     bbox,
     columnIndex,
+    doclingBlockType,
+    doclingHeadingLevel,
+    doclingRegionId,
     fontSize: totalChars > 0 ? weightedSize / totalChars : 10,
     fragments: sorted,
     isBold: totalChars > 0 && boldChars / totalChars >= 0.55,
@@ -304,10 +333,11 @@ const groupTaggedFragmentsIntoLines = (
     const currCy = frag.bbox.y + frag.bbox.h / 2;
     const yTol = Math.max(Math.min(prev.bbox.h, frag.bbox.h) * 0.6, 0.006);
     const sameLine = Math.abs(currCy - prevCy) <= yTol;
+    const sameRegion = prev.doclingRegionId === frag.doclingRegionId;
     const xGap = frag.bbox.x - (prev.bbox.x + prev.bbox.w);
     const adjacent = frag.bbox.x >= prev.bbox.x - 0.01 && xGap <= 0.06;
 
-    if (sameLine && adjacent) {
+    if (sameLine && sameRegion && adjacent) {
       current.push(frag);
     } else {
       lines.push(makeVisualLine(current, 0));
@@ -828,6 +858,9 @@ const shouldStartNewBlock = (
   colLeftX: number,
   colRightX: number
 ): boolean => {
+  if (prev.doclingRegionId || curr.doclingRegionId) {
+    return prev.doclingRegionId !== curr.doclingRegionId;
+  }
   if (prev.isTableRow !== curr.isTableRow) {
     return true;
   }
@@ -917,6 +950,37 @@ const isHyphenBreakBetween = (
   );
 };
 
+const summarizeLineStyles = (lines: VisualLine[]) => {
+  let totalWeight = 0;
+  let sizeSum = 0;
+  let boldWeight = 0;
+  let monoWeight = 0;
+  let doclingBlockType: BlockType | undefined;
+  let doclingHeadingLevel: number | undefined;
+
+  for (const line of lines) {
+    const w = Math.max(1, line.text.length);
+    totalWeight += w;
+    sizeSum += line.fontSize * w;
+    if (line.isBold) {
+      boldWeight += w;
+    }
+    if (line.isMonospace) {
+      monoWeight += w;
+    }
+    doclingBlockType ??= line.doclingBlockType;
+    doclingHeadingLevel ??= line.doclingHeadingLevel;
+  }
+
+  return {
+    doclingBlockType,
+    doclingHeadingLevel,
+    fontSize: totalWeight > 0 ? sizeSum / totalWeight : 10,
+    isBold: totalWeight > 0 && boldWeight / totalWeight >= 0.55,
+    isMonospace: totalWeight > 0 && monoWeight / totalWeight >= 0.65,
+  };
+};
+
 const assembleLinesIntoBlock = (
   pageNumber: number,
   columnIndex: number,
@@ -963,29 +1027,13 @@ const assembleLinesIntoBlock = (
     }
   }
 
-  let totalWeight = 0;
-  let sizeSum = 0;
-  let boldWeight = 0;
-  let monoWeight = 0;
-  for (const line of lines) {
-    const w = Math.max(1, line.text.length);
-    totalWeight += w;
-    sizeSum += line.fontSize * w;
-    if (line.isBold) {
-      boldWeight += w;
-    }
-    if (line.isMonospace) {
-      monoWeight += w;
-    }
-  }
+  const styles = summarizeLineStyles(lines);
 
   return {
     bbox: unionRects(lines.map((l) => l.bbox)),
     columnIndex,
-    fontSize: totalWeight > 0 ? sizeSum / totalWeight : 10,
+    ...styles,
     forcedType,
-    isBold: totalWeight > 0 && boldWeight / totalWeight >= 0.55,
-    isMonospace: totalWeight > 0 && monoWeight / totalWeight >= 0.65,
     isTableCandidate: lines.some((l) => l.isTableRow),
     lines,
     pageNumber,
@@ -1101,6 +1149,24 @@ const inferSingleBlockType = (
   if (blk.forcedType) {
     return { nextInReferences: inReferences, type: blk.forcedType };
   }
+  if (blk.doclingBlockType) {
+    if (blk.doclingBlockType === "heading") {
+      if (isReferencesHeading(blk, trimmed)) {
+        return { nextInReferences: true, type: "heading" };
+      }
+      if (APPENDIX_HEADING_RE.test(trimmed)) {
+        return { nextInReferences: false, type: "heading" };
+      }
+      return { nextInReferences: inReferences, type: "heading" };
+    }
+    if (
+      inReferences &&
+      (blk.doclingBlockType === "body" || blk.doclingBlockType === "list_item")
+    ) {
+      return { nextInReferences: true, type: "references" };
+    }
+    return { nextInReferences: inReferences, type: blk.doclingBlockType };
+  }
   if (isTitle) {
     return { nextInReferences: inReferences, type: "title" };
   }
@@ -1140,24 +1206,31 @@ const inferSingleBlockType = (
 const classifyBlocks = (
   assembled: AssembledBlock[],
   bodyFontSize: number
-): DocumentBlock[] => {
+): { blocks: DocumentBlock[]; headingLevelByBlockId: Map<string, number> } => {
+  const hasDoclingTitle = assembled.some(
+    (blk) => blk.doclingBlockType === "title"
+  );
   let titleBlockIdx = -1;
   let largestPage1Size = bodyFontSize * 1.2;
 
-  for (const [idx, blk] of assembled.entries()) {
-    if (
-      blk.pageNumber === 1 &&
-      !blk.forcedType &&
-      blk.bbox.y < 0.4 &&
-      blk.fontSize >= largestPage1Size
-    ) {
-      largestPage1Size = blk.fontSize;
-      titleBlockIdx = idx;
+  if (!hasDoclingTitle) {
+    for (const [idx, blk] of assembled.entries()) {
+      if (
+        blk.pageNumber === 1 &&
+        !blk.forcedType &&
+        !blk.doclingBlockType &&
+        blk.bbox.y < 0.4 &&
+        blk.fontSize >= largestPage1Size
+      ) {
+        largestPage1Size = blk.fontSize;
+        titleBlockIdx = idx;
+      }
     }
   }
 
   let inReferencesSection = false;
   const blocks: DocumentBlock[] = [];
+  const headingLevelByBlockId = new Map<string, number>();
   const pageBlockCounters = new Map<number, number>();
 
   for (const [idx, blk] of assembled.entries()) {
@@ -1171,12 +1244,20 @@ const classifyBlocks = (
 
     const pageOrder = pageBlockCounters.get(blk.pageNumber) ?? 0;
     pageBlockCounters.set(blk.pageNumber, pageOrder + 1);
+    const id = `b_p${blk.pageNumber}_${pageOrder}`;
+
+    if (
+      classified.type === "heading" &&
+      blk.doclingHeadingLevel !== undefined
+    ) {
+      headingLevelByBlockId.set(id, blk.doclingHeadingLevel);
+    }
 
     blocks.push({
       bbox: blk.bbox,
       columnIndex: blk.columnIndex,
       fontSize: Math.round(blk.fontSize * 10) / 10,
-      id: `b_p${blk.pageNumber}_${pageOrder}`,
+      id,
       isBold: blk.isBold,
       pageNumber: blk.pageNumber,
       readingOrderIndex: pageOrder,
@@ -1185,7 +1266,7 @@ const classifyBlocks = (
     });
   }
 
-  return blocks;
+  return { blocks, headingLevelByBlockId };
 };
 
 const segmentSentencesProtected = (
@@ -1427,9 +1508,20 @@ const flattenPdfOutline = (
   return nodes;
 };
 
+const popStackToLevel = <T extends { level: number }>(
+  stack: T[],
+  level: number
+): T | undefined => {
+  while (stack.length > 0 && (stack.at(-1)?.level ?? 1) >= level) {
+    stack.pop();
+  }
+  return stack.at(-1);
+};
+
 const buildFallbackOutlineAndSections = (
   blocks: DocumentBlock[],
-  maxPage: number
+  maxPage: number,
+  headingLevelByBlockId?: ReadonlyMap<string, number>
 ): {
   headingToSection: Map<string, string>;
   outline: OutlineItem[];
@@ -1481,18 +1573,12 @@ const buildFallbackOutlineAndSections = (
   const sectionStack: SectionNode[] = [];
 
   for (const h of headingBlocks) {
-    const level = inferHeadingLevel(h, rankedSizes);
+    const level =
+      headingLevelByBlockId?.get(h.id) ?? inferHeadingLevel(h, rankedSizes);
     const secId = `sec_${sections.length}`;
     headingToSection.set(h.id, secId);
 
-    while (
-      sectionStack.length > 0 &&
-      (sectionStack.at(-1)?.level ?? 1) >= level
-    ) {
-      sectionStack.pop();
-    }
-    const parentSection = sectionStack.at(-1);
-
+    const parentSection = popStackToLevel(sectionStack, level);
     const sectionNode: SectionNode = {
       id: secId,
       level,
@@ -1512,13 +1598,7 @@ const buildFallbackOutlineAndSections = (
       pageNumber: h.pageNumber,
       title: h.text,
     };
-    while (
-      outlineStack.length > 0 &&
-      (outlineStack.at(-1)?.level ?? 1) >= level
-    ) {
-      outlineStack.pop();
-    }
-    const parentOutline = outlineStack.at(-1);
+    const parentOutline = popStackToLevel(outlineStack, level);
     if (parentOutline) {
       parentOutline.children.push(outlineItem);
     } else {
@@ -1696,7 +1776,23 @@ const partitionPageChromeAndContent = (
   const contentSegments: VisualLine[] = [];
 
   for (const seg of segments) {
-    if (isStandalonePageNumber(seg)) {
+    if (
+      seg.doclingBlockType === "header_footer" ||
+      seg.doclingBlockType === "page_number"
+    ) {
+      const line: VisualLine = { ...seg, chromeType: seg.doclingBlockType };
+      if (seg.bbox.y < 0.5) {
+        topChrome.push(line);
+      } else {
+        bottomChrome.push(line);
+      }
+      continue;
+    }
+
+    const isExplicitNonChrome =
+      seg.doclingBlockType !== undefined && seg.doclingBlockType !== "body";
+
+    if (!isExplicitNonChrome && isStandalonePageNumber(seg)) {
       const line: VisualLine = { ...seg, chromeType: "page_number" };
       if (seg.bbox.y < 0.5) {
         topChrome.push(line);
@@ -1708,7 +1804,7 @@ const partitionPageChromeAndContent = (
 
     const inTop = seg.bbox.y < 0.095;
     const inBottom = seg.bbox.y + seg.bbox.h > 0.905;
-    if (inTop || inBottom) {
+    if (!isExplicitNonChrome && (inTop || inBottom)) {
       const band = inTop ? "top" : "bottom";
       const yBucket = Math.round(seg.bbox.y * 25);
       const key = `${band}:${yBucket}:${normalizeChromeKey(seg.text)}`;
@@ -1902,7 +1998,10 @@ export const analyzeDocumentLayout = (
     });
   }
 
-  const blocks = classifyBlocks(allAssembled, bodyFontSize);
+  const { blocks, headingLevelByBlockId } = classifyBlocks(
+    allAssembled,
+    bodyFontSize
+  );
   const maxPage =
     sortedPages.at(-1)?.pageNumber ?? Math.max(1, sortedPages.length);
 
@@ -1915,7 +2014,11 @@ export const analyzeDocumentLayout = (
     outline = pdfOutline;
     initialSections = flattenPdfOutline(pdfOutline, maxPage);
   } else {
-    const derived = buildFallbackOutlineAndSections(blocks, maxPage);
+    const derived = buildFallbackOutlineAndSections(
+      blocks,
+      maxPage,
+      headingLevelByBlockId
+    );
     ({ headingToSection, outline } = derived);
     initialSections = derived.sections;
   }

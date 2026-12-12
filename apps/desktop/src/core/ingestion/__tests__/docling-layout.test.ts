@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import {
   listDoclingRegions,
+  mapDoclingRegionToBlockType,
   orderByDoclingReadingOrder,
 } from "../docling-layout";
 import type { DoclingRegion } from "../docling-layout";
@@ -480,5 +481,245 @@ describe("docling-layout", () => {
 
     expect(reordered[0]?.fragments).toEqual(tagged.fragments);
     expect(reordered[0]?.fragments[0]?.structOrder).toBe(0);
+  });
+
+  it("extracts heading levels and doc.furniture entries from DoclingDocument JSON", () => {
+    const doc = {
+      body: {
+        children: [{ $ref: "#/texts/0" }, { $ref: "#/texts/1" }],
+      },
+      furniture: {
+        children: [{ $ref: "#/texts/2" }],
+      },
+      texts: [
+        {
+          label: "section_header",
+          level: 1,
+          prov: [{ bbox: { b: 680, l: 54, r: 240, t: 700 }, page_no: 1 }],
+          self_ref: "#/texts/0",
+          text: "Introduction",
+        },
+        {
+          label: "section_header",
+          level: 2,
+          prov: [{ bbox: { b: 640, l: 54, r: 240, t: 656 }, page_no: 1 }],
+          self_ref: "#/texts/1",
+          text: "Motivation",
+        },
+        {
+          label: "page_header",
+          prov: [{ bbox: { b: 750, l: 180, r: 420, t: 765 }, page_no: 1 }],
+          self_ref: "#/texts/2",
+          text: "Journal of Machine Learning",
+        },
+      ],
+    };
+
+    const regions = listDoclingRegions(doc);
+
+    expect(regions).toHaveLength(3);
+    expect(regions[0]?.level).toBe(1);
+    expect(regions[1]?.level).toBe(2);
+    expect(regions[2]).toMatchObject({
+      contentLayer: "furniture",
+      label: "page_header",
+      text: "Journal of Machine Learning",
+    });
+  });
+
+  it("maps Docling semantic labels and furniture onto app BlockTypes", () => {
+    expect(
+      mapDoclingRegionToBlockType(
+        region(0, 0, 100, 12, {
+          contentLayer: "furniture",
+          label: "page_header",
+          text: "Conference Proceedings 2026",
+        })
+      )
+    ).toBe("header_footer");
+    expect(
+      mapDoclingRegionToBlockType(
+        region(0, 0, 30, 12, {
+          contentLayer: "furniture",
+          label: "page_footer",
+          text: "42",
+        })
+      )
+    ).toBe("page_number");
+    expect(
+      mapDoclingRegionToBlockType(region(0, 0, 100, 12, { label: "title" }))
+    ).toBe("title");
+    expect(
+      mapDoclingRegionToBlockType(
+        region(0, 0, 100, 12, { label: "section_header" })
+      )
+    ).toBe("heading");
+    expect(
+      mapDoclingRegionToBlockType(region(0, 0, 100, 12, { label: "caption" }))
+    ).toBe("caption");
+    expect(
+      mapDoclingRegionToBlockType(region(0, 0, 100, 12, { label: "footnote" }))
+    ).toBe("footnote");
+    expect(
+      mapDoclingRegionToBlockType(region(0, 0, 100, 12, { label: "table" }))
+    ).toBe("table");
+    expect(
+      mapDoclingRegionToBlockType(region(0, 0, 100, 12, { label: "code" }))
+    ).toBe("code");
+    expect(
+      mapDoclingRegionToBlockType(region(0, 0, 100, 12, { label: "formula" }))
+    ).toBe("math");
+    expect(
+      mapDoclingRegionToBlockType(region(0, 0, 100, 12, { label: "list_item" }))
+    ).toBe("list_item");
+    expect(
+      mapDoclingRegionToBlockType(region(0, 0, 100, 12, { label: "text" }))
+    ).toBe("body");
+    expect(
+      mapDoclingRegionToBlockType(region(0, 0, 100, 12, { label: "picture" }))
+    ).toBeUndefined();
+  });
+
+  it("uses Docling labels, furniture, and heading hierarchy in layout analysis", () => {
+    // All fragments intentionally share identical 10pt regular font so only
+    // Docling's semantic metadata can distinguish types and heading depths.
+    const fragments: RawTextFragment[] = [
+      line("Quarterly Technical Report", 180, 28, 220),
+      line("A Unified Architecture for Audio Reading", 90, 80, 380),
+      line("Overview", 54, 130, 100),
+      line("System Design", 54, 160, 120),
+      line("Streaming Pipeline", 54, 190, 140),
+      line("All text flows through a single stage.", 54, 215, 240),
+      line("Second closely spaced paragraph.", 54, 228, 240),
+      line("Note on the experimental setup.", 54, 260, 220),
+      line("Model Latency 12ms", 54, 300, 160),
+      line("const x = compute(y);", 54, 340, 160),
+      line("E = mc2", 54, 380, 80),
+      line("Supporting observation below the table.", 54, 420, 240),
+      line("References", 54, 470, 100),
+      line("Vaswani et al. Attention Is All You Need.", 54, 495, 240),
+      line("Appendix A", 54, 540, 100),
+      line("Additional proof details live here.", 54, 565, 240),
+      line("7", 295, 755, 16),
+    ];
+
+    const regions: DoclingRegion[] = [
+      region(180, 28, 220, 12, {
+        contentLayer: "furniture",
+        label: "page_header",
+        text: "Quarterly Technical Report",
+      }),
+      region(90, 80, 380, 14, {
+        label: "title",
+        text: "A Unified Architecture for Audio Reading",
+      }),
+      region(54, 130, 100, 12, {
+        label: "section_header",
+        level: 1,
+        text: "Overview",
+      }),
+      region(54, 160, 120, 12, {
+        label: "section_header",
+        level: 2,
+        text: "System Design",
+      }),
+      region(54, 190, 140, 12, {
+        label: "section_header",
+        level: 3,
+        text: "Streaming Pipeline",
+      }),
+      region(54, 215, 240, 11, {
+        label: "text",
+        text: "All text flows through a single stage.",
+      }),
+      region(54, 228, 240, 11, {
+        label: "text",
+        text: "Second closely spaced paragraph.",
+      }),
+      region(54, 260, 220, 12, {
+        label: "caption",
+        text: "Note on the experimental setup.",
+      }),
+      region(54, 300, 160, 12, {
+        label: "table",
+        text: "Model Latency 12ms",
+      }),
+      region(54, 340, 160, 12, {
+        label: "code",
+        text: "const x = compute(y);",
+      }),
+      region(54, 380, 80, 12, {
+        label: "formula",
+        text: "E = mc2",
+      }),
+      region(54, 420, 240, 12, {
+        label: "footnote",
+        text: "Supporting observation below the table.",
+      }),
+      region(54, 470, 100, 12, {
+        label: "section_header",
+        level: 1,
+        text: "References",
+      }),
+      region(54, 495, 240, 12, {
+        label: "text",
+        text: "Vaswani et al. Attention Is All You Need.",
+      }),
+      region(54, 540, 100, 12, {
+        label: "section_header",
+        level: 1,
+        text: "Appendix A",
+      }),
+      region(54, 565, 240, 12, {
+        label: "text",
+        text: "Additional proof details live here.",
+      }),
+      region(295, 755, 16, 12, {
+        contentLayer: "furniture",
+        label: "page_footer",
+        text: "7",
+      }),
+    ];
+
+    const ordered = orderByDoclingReadingOrder([page(fragments)], regions);
+    const analysis = analyzeDocumentLayout(ordered, []);
+
+    const typeOf = (needle: string) =>
+      analysis.blocks.find((b) => b.text.includes(needle))?.type;
+
+    expect(typeOf("Quarterly Technical Report")).toBe("header_footer");
+    expect(typeOf("7")).toBe("page_number");
+    expect(typeOf("A Unified Architecture")).toBe("title");
+    expect(typeOf("Overview")).toBe("heading");
+    expect(typeOf("All text flows")).toBe("body");
+    expect(typeOf("Second closely spaced")).toBe("body");
+    // Adjacent Docling regions stay distinct blocks even when tightly spaced.
+    expect(
+      analysis.blocks.find((b) => b.text.includes("All text flows"))?.id
+    ).not.toBe(
+      analysis.blocks.find((b) => b.text.includes("Second closely spaced"))?.id
+    );
+    expect(typeOf("Note on the experimental setup")).toBe("caption");
+    expect(typeOf("Model Latency 12ms")).toBe("table");
+    expect(typeOf("const x = compute(y);")).toBe("code");
+    expect(typeOf("E = mc2")).toBe("math");
+    expect(typeOf("Supporting observation")).toBe("footnote");
+    expect(typeOf("References")).toBe("heading");
+    expect(typeOf("Vaswani et al.")).toBe("references");
+    expect(typeOf("Appendix A")).toBe("heading");
+    expect(typeOf("Additional proof details")).toBe("body");
+
+    // Heading hierarchy from Docling drives nested outline & sections.
+    expect(analysis.outline.map((item) => item.title)).toEqual([
+      "Overview",
+      "References",
+      "Appendix A",
+    ]);
+    expect(analysis.outline[0]?.children[0]?.title).toBe("System Design");
+    expect(analysis.outline[0]?.children[0]?.level).toBe(2);
+    expect(analysis.outline[0]?.children[0]?.children[0]?.title).toBe(
+      "Streaming Pipeline"
+    );
+    expect(analysis.outline[0]?.children[0]?.children[0]?.level).toBe(3);
   });
 });

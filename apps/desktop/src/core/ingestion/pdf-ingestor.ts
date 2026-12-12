@@ -51,6 +51,12 @@ export interface IngestPdfOptions {
    * falls back to the geometric reading order.
    */
   layoutModelsDir?: string;
+  /**
+   * Optional per-document timeout (seconds) for Docling layout analysis.
+   * Defaults to 120 seconds so oversized PDFs return partial results instead
+   * of monopolizing background CPU indefinitely.
+   */
+  layoutTimeoutSeconds?: number;
   ocrProvider?: OcrProvider;
   onProgress?: (event: IngestionProgressEvent) => void;
   renderPageForOcr?: (pageNumber: number) => Promise<Uint8Array>;
@@ -497,29 +503,51 @@ const processSinglePdfPage = async (
 
 export type LayoutOrderOutcome =
   | { reason: string; status: "fallback" }
-  | { itemCount: number; status: "reordered" };
+  | { itemCount: number; partial?: boolean; status: "reordered" };
+
+type DoclingProgressEvent =
+  | {
+      completed_pages: number;
+      kind: "page_completed";
+      page_no: number;
+      success: boolean;
+      total_pages: number;
+    }
+  | { kind: string };
+
+type DoclingProgressCallback = (event: DoclingProgressEvent) => void;
+
+interface DoclingPipelineOptions {
+  documentTimeout?: number;
+  geometricTables: boolean;
+  headingHierarchy: boolean;
+  noOcr: boolean;
+  noTableFormer: boolean;
+}
 
 interface DoclingPipelineLike {
   convertFileAsync: (
     filePath: string,
-    options: { to: string }
+    options: { to: string },
+    progress?: DoclingProgressCallback | null
   ) => Promise<{ content: string; status: string }>;
 }
 
 interface DoclingConvertModule {
-  Pipeline?: new (options: {
-    noOcr: boolean;
-    noTableFormer: boolean;
-  }) => DoclingPipelineLike;
+  Pipeline?: new (options: DoclingPipelineOptions) => DoclingPipelineLike;
   convertFileAsync: (
     filePath: string,
-    options: { noOcr: boolean; noTableFormer?: boolean; to: string }
+    options: DoclingPipelineOptions & { to: string },
+    progress?: DoclingProgressCallback | null
   ) => Promise<{ content: string; status: string }>;
 }
+
+const DEFAULT_DOCLING_TIMEOUT_SECONDS = 120;
 
 let warmDoclingPipeline: {
   modelsHome: string;
   pipeline: DoclingPipelineLike;
+  timeoutSeconds: number;
 } | null = null;
 
 /**
@@ -538,24 +566,27 @@ const pagesNeedDoclingOrder = (rawPages: readonly RawPageInput[]): boolean =>
   );
 
 /**
- * Reads the PDF with Docling's layout model and returns `rawPages` in that
- * reading order.
+ * Reads the PDF with Docling's layout model and returns `rawPages` with
+ * Docling reading order, semantic region labels, furniture flags, and heading
+ * hierarchy levels attached.
  *
  * `docling.rs` must not be imported before this runs: its native loader reads
  * the environment once, so the two variables below have to be in place first.
  * They point at a models directory of the app's choosing, which keeps the
  * lookup independent of the process's working directory.
  *
- * Uses a warm `Pipeline` with `noOcr: true` and `noTableFormer: true` so only
- * the lightweight RT-DETR layout pass runs and ONNX weights stay resident
- * across opens.
+ * Uses a warm `Pipeline` with `noOcr: true`, `noTableFormer: true`,
+ * `geometricTables: true`, `headingHierarchy: true`, and `documentTimeout` so
+ * only the lightweight RT-DETR layout pass runs, ONNX weights stay resident
+ * across opens, and oversized PDFs return partial results instead of stalling.
  */
 const applyDoclingReadingOrder = async (
   filePath: string,
   rawPages: RawPageInput[],
   layoutModelsDir: string | undefined,
   onProgress?: (event: IngestionProgressEvent) => void,
-  documentHash = ""
+  documentHash = "",
+  timeoutSeconds = DEFAULT_DOCLING_TIMEOUT_SECONDS
 ): Promise<{ orderedPages: RawPageInput[]; outcome: LayoutOrderOutcome }> => {
   if (!layoutModelsDir) {
     return {
@@ -585,9 +616,29 @@ const applyDoclingReadingOrder = async (
 
     onProgress?.({
       documentHash,
-      message: "Refining reading order with layout model",
+      message: "Refining layout",
       stage: "layout_analysis",
+      totalPages: rawPages.length,
     });
+
+    const handleDoclingProgress: DoclingProgressCallback | undefined =
+      onProgress
+        ? (event) => {
+            if (event.kind === "page_completed") {
+              const pageEvent = event as Extract<
+                DoclingProgressEvent,
+                { kind: "page_completed" }
+              >;
+              onProgress({
+                currentPage: pageEvent.completed_pages,
+                documentHash,
+                message: "Refining layout",
+                stage: "layout_analysis",
+                totalPages: pageEvent.total_pages,
+              });
+            }
+          }
+        : undefined;
 
     // Loaded only after the variables above are set.
     const docling = (await import(
@@ -596,29 +647,40 @@ const applyDoclingReadingOrder = async (
       "docling.rs"
     )) as DoclingConvertModule;
 
+    const pipelineOptions: DoclingPipelineOptions = {
+      documentTimeout: timeoutSeconds,
+      geometricTables: true,
+      headingHierarchy: true,
+      noOcr: true,
+      noTableFormer: true,
+    };
+
     let result: { content: string; status: string };
     if (typeof docling.Pipeline === "function") {
-      if (warmDoclingPipeline?.modelsHome !== modelsHome) {
+      if (
+        warmDoclingPipeline?.modelsHome !== modelsHome ||
+        warmDoclingPipeline.timeoutSeconds !== timeoutSeconds
+      ) {
         warmDoclingPipeline = {
           modelsHome,
-          pipeline: new docling.Pipeline({
-            noOcr: true,
-            noTableFormer: true,
-          }),
+          pipeline: new docling.Pipeline(pipelineOptions),
+          timeoutSeconds,
         };
       }
-      result = await warmDoclingPipeline.pipeline.convertFileAsync(filePath, {
-        to: "json",
-      });
+      result = await warmDoclingPipeline.pipeline.convertFileAsync(
+        filePath,
+        { to: "json" },
+        handleDoclingProgress
+      );
     } else {
-      result = await docling.convertFileAsync(filePath, {
-        noOcr: true,
-        noTableFormer: true,
-        to: "json",
-      });
+      result = await docling.convertFileAsync(
+        filePath,
+        { ...pipelineOptions, to: "json" },
+        handleDoclingProgress
+      );
     }
 
-    if (result.status !== "success") {
+    if (result.status !== "success" && result.status !== "partial_success") {
       return {
         orderedPages: rawPages,
         outcome: {
@@ -631,9 +693,26 @@ const applyDoclingReadingOrder = async (
     const regions = listDoclingRegions(
       JSON.parse(result.content) as Record<string, unknown>
     );
+    if (regions.length === 0) {
+      return {
+        orderedPages: rawPages,
+        outcome: {
+          reason:
+            result.status === "partial_success"
+              ? "Layout model timed out before completing any page"
+              : "Layout model returned no regions",
+          status: "fallback",
+        },
+      };
+    }
+
     return {
       orderedPages: orderByDoclingReadingOrder(rawPages, regions),
-      outcome: { itemCount: regions.length, status: "reordered" },
+      outcome: {
+        itemCount: regions.length,
+        partial: result.status === "partial_success",
+        status: "reordered",
+      },
     };
   } catch (error) {
     const reason =
@@ -826,6 +905,7 @@ export const refineDocumentWithDocling = async (params: {
   existing: ParsedDocument;
   filePath: string;
   layoutModelsDir?: string;
+  layoutTimeoutSeconds?: number;
   onProgress?: (event: IngestionProgressEvent) => void;
   pdfOutline: OutlineItem[];
   rawPages: RawPageInput[];
@@ -838,7 +918,8 @@ export const refineDocumentWithDocling = async (params: {
     params.rawPages,
     params.layoutModelsDir,
     params.onProgress,
-    params.existing.metadata.documentHash
+    params.existing.metadata.documentHash,
+    params.layoutTimeoutSeconds
   );
 
   if (outcome.status !== "reordered") {
@@ -896,6 +977,7 @@ export const ingestPdfFile = async (
     existing: fast.document,
     filePath: options.filePath,
     layoutModelsDir: options.layoutModelsDir,
+    layoutTimeoutSeconds: options.layoutTimeoutSeconds,
     onProgress: options.onProgress,
     pdfOutline: fast.pdfOutline,
     rawPages: fast.rawPages,

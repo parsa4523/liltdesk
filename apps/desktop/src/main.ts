@@ -500,16 +500,27 @@ const main = async (): Promise<void> => {
         const snapshotDoc = parsed;
         backgroundRefinementTask = async () => {
           activeLayoutRefinements.add(documentHash);
+          let emittedProgress = false;
+          let didRefine = false;
           try {
             const refined = await refineDocumentWithDocling({
               dictionary: settingsStore.get().tts.pronunciationDictionary,
               existing: snapshotDoc,
               filePath,
               layoutModelsDir: paths.layoutModelsDir,
+              onProgress: (progress) => {
+                emittedProgress = true;
+                sendToWindow(
+                  mainWindow,
+                  IPC_CHANNELS.EVT_INGESTION_PROGRESS,
+                  progress
+                );
+              },
               pdfOutline: fastResult.pdfOutline,
               rawPages: fastResult.rawPages,
             });
             if (refined) {
+              didRefine = true;
               db.saveParsedDocument(refined.document);
               ttsCoordinator.invalidateDocument(documentHash);
               ragIndex.invalidate(documentHash);
@@ -526,6 +537,16 @@ const main = async (): Promise<void> => {
             );
           } finally {
             activeLayoutRefinements.delete(documentHash);
+            if (emittedProgress) {
+              const { pageCount } = snapshotDoc.metadata;
+              sendToWindow(mainWindow, IPC_CHANNELS.EVT_INGESTION_PROGRESS, {
+                currentPage: pageCount,
+                documentHash,
+                message: didRefine ? "Layout refined" : "Document ready",
+                stage: "complete",
+                totalPages: pageCount,
+              });
+            }
           }
         };
       }
