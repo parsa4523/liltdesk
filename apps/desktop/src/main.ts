@@ -28,12 +28,14 @@ import { DatabaseManager } from "./main/storage/database";
 import { ElectronKeychainService } from "./main/storage/keychain";
 import { createAppPaths } from "./main/storage/paths";
 import { SettingsStore } from "./main/storage/settings";
+import { TtsSynthesisCoordinator } from "./main/tts/synthesis-coordinator";
 import { TtsService } from "./main/tts/tts-service";
 import {
   CreateAnnotationPayloadSchema,
   IPC_CHANNELS,
   OpenDocumentPayloadSchema,
   SendMessagePayloadSchema,
+  TtsCancelSynthesisPayloadSchema,
   TtsSynthesizePayloadSchema,
   UpdateProgressPayloadSchema,
 } from "./shared/ipc";
@@ -428,6 +430,11 @@ const main = async (): Promise<void> => {
 
   // --- IPC Registration ---
 
+  const ttsCoordinator = new TtsSynthesisCoordinator({
+    loadParsedDocument: (documentHash) => db.loadParsedDocument(documentHash),
+    synthesize: (request) => ttsService.synthesize(request),
+  });
+
   ipcMain.handle(IPC_CHANNELS.APP_INFO, () => ({
     arch: process.arch,
     electron: process.versions.electron,
@@ -504,6 +511,7 @@ const main = async (): Promise<void> => {
             });
             if (refined) {
               db.saveParsedDocument(refined.document);
+              ttsCoordinator.invalidateDocument(documentHash);
               ragIndex.invalidate(documentHash);
               sendToWindow(
                 mainWindow,
@@ -608,6 +616,7 @@ const main = async (): Promise<void> => {
         settings.tts.pronunciationDictionary
       );
       db.saveParsedDocument(updated);
+      ttsCoordinator.invalidateDocument(payload.documentHash);
       ragIndex.invalidate(payload.documentHash);
       return updated;
     }
@@ -678,29 +687,16 @@ const main = async (): Promise<void> => {
 
   ipcMain.handle(IPC_CHANNELS.TTS_SYNTHESIZE, (_event, rawPayload: unknown) => {
     const payload = TtsSynthesizePayloadSchema.parse(rawPayload);
-    let wordMap:
-      | {
-          spokenIndex: number;
-          spokenWord: string;
-          spokenStartChar: number;
-          spokenEndChar: number;
-          sourceStartChar: number;
-          sourceEndChar: number;
-          sourceWordIndex?: number;
-        }[]
-      | undefined;
-    if (payload.documentHash && payload.sentenceId) {
-      const parsed = db.loadParsedDocument(payload.documentHash);
-      const sentence = parsed?.sentences.find(
-        (item) => item.id === payload.sentenceId
-      );
-      wordMap = sentence?.wordMap;
-    }
-    return ttsService.synthesize({
-      ...payload,
-      wordMap,
-    });
+    return ttsCoordinator.synthesize(payload);
   });
+
+  ipcMain.handle(
+    IPC_CHANNELS.TTS_CANCEL_SYNTHESIS,
+    (_event, rawPayload: unknown) => {
+      const { requestId } = TtsCancelSynthesisPayloadSchema.parse(rawPayload);
+      ttsCoordinator.cancel(requestId);
+    }
+  );
 
   ipcMain.handle(
     IPC_CHANNELS.TTS_SPEAK_LIVE,

@@ -27,6 +27,8 @@ const subscribe = <T>(
 const api: DesktopApi = {
   cancelChatStream: (requestId) =>
     ipcRenderer.invoke(IPC_CHANNELS.AI_CANCEL_STREAM, { requestId }),
+  cancelTtsSynthesis: (requestId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TTS_CANCEL_SYNTHESIS, { requestId }),
   clearTtsCache: (documentHash) =>
     ipcRenderer.invoke(IPC_CHANNELS.TTS_CLEAR_CACHE, { documentHash }),
   closeDetachedCanvas: () =>

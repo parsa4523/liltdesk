@@ -24,12 +24,15 @@ const DEFAULT_DISK_LIMIT_MB = 1024;
 const DEFAULT_MEMORY_LIMIT_MB = 64;
 const GLOBAL_CACHE_BUCKET = "global";
 const SAFE_SEGMENT_RE = /[^a-zA-Z0-9._-]/gu;
+const TEXT_HASH_LENGTH = 16;
 
 export interface TtsCacheKeyParams {
   documentHash?: string;
   providerId: TtsProviderId;
   sentenceId: string;
   speed: number;
+  text?: string;
+  textHash?: string;
   voiceId: string;
 }
 
@@ -70,10 +73,14 @@ export const formatSpeedBucket = (speed: number): string => {
   return `${clamped.toFixed(2)}x`;
 };
 
+export const hashCacheText = (text: string): string =>
+  createHash("sha256").update(text).digest("hex").slice(0, TEXT_HASH_LENGTH);
+
 export const buildTtsCacheKey = (params: TtsCacheKeyParams): string => {
   const docHash = params.documentHash?.trim() || GLOBAL_CACHE_BUCKET;
   const speedBucket = formatSpeedBucket(params.speed);
-  return `${docHash}:${params.sentenceId}:${params.providerId}:${params.voiceId}:${speedBucket}`;
+  const textHash = params.textHash?.trim() || hashCacheText(params.text ?? "");
+  return `${docHash}:${params.sentenceId}:${params.providerId}:${params.voiceId}:${speedBucket}:${textHash}`;
 };
 
 const hashKey = (key: string): string =>

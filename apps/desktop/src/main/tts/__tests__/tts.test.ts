@@ -12,11 +12,18 @@ import {
 import type { BlockType, SentenceSpan } from "../../../shared/types/document";
 import { DEFAULT_SKIP_RULES } from "../../../shared/types/settings";
 import type { SkipRules, SynthesizedAudio } from "../../../shared/types/tts";
-import { buildTtsCacheKey, formatSpeedBucket, TtsAudioCache } from "../cache";
+import {
+  buildTtsCacheKey,
+  formatSpeedBucket,
+  hashCacheText,
+  TtsAudioCache,
+} from "../cache";
 import { ModelManager } from "../model-manager";
 import { AudioCppProvider } from "../providers/audio-cpp";
 import { encodePcmToWav } from "../providers/audio-utils";
 import { aggregateElevenLabsCharacterTimings } from "../providers/elevenlabs";
+import { TtsSynthesisCoordinator } from "../synthesis-coordinator";
+import { TtsService } from "../tts-service";
 
 const tempDirs: string[] = [];
 
@@ -186,26 +193,150 @@ describe("shouldHighlightWords policy (SPEC §5.1)", () => {
 });
 
 describe("TtsAudioCache", () => {
-  test("formats cache keys and speed buckets deterministically", () => {
+  test("formats cache keys and speed buckets deterministically with text hash", () => {
     expect(formatSpeedBucket(1.25)).toBe("1.25x");
     expect(formatSpeedBucket(1)).toBe("1.00x");
+
+    const textA = "Attention is all you need.";
+    const hashA = hashCacheText(textA);
+    expect(hashA).toHaveLength(16);
+
     expect(
       buildTtsCacheKey({
         documentHash: "abc123",
         providerId: "audio-cpp",
         sentenceId: "s_42",
         speed: 1.254,
+        text: textA,
         voiceId: "af_heart",
       })
-    ).toBe("abc123:s_42:audio-cpp:af_heart:1.25x");
+    ).toBe(`abc123:s_42:audio-cpp:af_heart:1.25x:${hashA}`);
     expect(
       buildTtsCacheKey({
         providerId: "openai",
         sentenceId: "s_1",
         speed: 1,
+        text: "Hello world.",
         voiceId: "alloy",
       })
-    ).toBe("global:s_1:openai:alloy:1.00x");
+    ).toBe(`global:s_1:openai:alloy:1.00x:${hashCacheText("Hello world.")}`);
+  });
+
+  test("invalidates cached audio when synthesized text changes for the same sentenceId", async () => {
+    const userDataPath = await makeTempDir("tts-cache-text-hash-");
+    const cache = new TtsAudioCache({ limitMb: 10, userDataPath });
+
+    const keyV1 = buildTtsCacheKey({
+      documentHash: "doc-text-change",
+      providerId: "openai",
+      sentenceId: "s_1",
+      speed: 1,
+      text: "Equation 4",
+      voiceId: "alloy",
+    });
+    const keyV2 = buildTtsCacheKey({
+      documentHash: "doc-text-change",
+      providerId: "openai",
+      sentenceId: "s_1",
+      speed: 1,
+      text: "E equals m c squared",
+      voiceId: "alloy",
+    });
+
+    expect(keyV1).not.toBe(keyV2);
+
+    await cache.set(keyV1, {
+      audioData: new Uint8Array([9, 8, 7, 6]),
+      durationMs: 400,
+      mimeType: "audio/mpeg",
+      timestampSupport: "none",
+    });
+
+    expect(await cache.get(keyV1)).not.toBeNull();
+    expect(await cache.get(keyV2)).toBeNull();
+  });
+
+  test("TtsService passes request.text into cache key so updated text never hits stale audio", async () => {
+    const userDataPath = await makeTempDir("tts-service-cache-hash-");
+    let synthCalls = 0;
+    const mockFetch: typeof fetch = ((input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/audio/speech")) {
+        synthCalls += 1;
+        return Promise.resolve(
+          new Response(new Uint8Array([synthCalls, 1, 2, 3]), {
+            headers: { "content-type": "audio/mpeg" },
+            status: 200,
+          })
+        );
+      }
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    }) as typeof fetch;
+
+    const service = new TtsService({
+      fetchImpl: mockFetch,
+      getApiKey: () => "test-key",
+      getSettings: () => ({
+        chatModel: {
+          modelId: "gpt-4o-mini",
+          provider: "openai",
+        },
+        embeddingModel: {
+          dimensions: 1536,
+          modelId: "text-embedding-3-small",
+          provider: "openai",
+        },
+        ocr: { languages: ["en-US"] },
+        rag: { disableByDefaultOverPages: 250, enableRerank: false },
+        tts: {
+          audioCppBinaryPath: "",
+          audioCppPort: 8172,
+          defaultSkipRules: DEFAULT_SKIP_RULES,
+          diskCacheLimitMb: 50,
+          openAiCompatibleBaseUrl: "http://127.0.0.1:9999/v1",
+          openAiCompatibleModel: "kokoro",
+          pronunciationDictionary: [],
+          providerId: "openai-compatible",
+          speed: 1,
+          voiceId: "alloy",
+        },
+        visionModel: {
+          modelId: "gpt-4o-mini",
+          provider: "openai",
+        },
+      }),
+      userDataPath,
+    });
+
+    const first = await service.synthesize({
+      documentHash: "doc-1",
+      providerId: "openai-compatible",
+      sentenceId: "s_1",
+      speed: 1,
+      text: "Original sentence",
+      voiceId: "alloy",
+    });
+    const cachedFirst = await service.synthesize({
+      documentHash: "doc-1",
+      providerId: "openai-compatible",
+      sentenceId: "s_1",
+      speed: 1,
+      text: "Original sentence",
+      voiceId: "alloy",
+    });
+    const second = await service.synthesize({
+      documentHash: "doc-1",
+      providerId: "openai-compatible",
+      sentenceId: "s_1",
+      speed: 1,
+      text: "Updated pronunciation",
+      voiceId: "alloy",
+    });
+
+    expect(synthCalls).toBe(2);
+    expect(cachedFirst.fromCache).toBe(true);
+    expect(first.audioData[0]).toBe(1);
+    expect(second.audioData[0]).toBe(2);
   });
 
   test("persists audio and word timings to disk across cache instances", async () => {
@@ -217,6 +348,7 @@ describe("TtsAudioCache", () => {
       providerId: "elevenlabs",
       sentenceId: "s_10",
       speed: 1.25,
+      text: "Hello world",
       voiceId: "rachel",
     });
 
@@ -275,6 +407,7 @@ describe("TtsAudioCache", () => {
       providerId: "openai",
       sentenceId: "s_1",
       speed: 1,
+      text: "First",
       voiceId: "alloy",
     });
     const key2 = buildTtsCacheKey({
@@ -282,6 +415,7 @@ describe("TtsAudioCache", () => {
       providerId: "openai",
       sentenceId: "s_2",
       speed: 1,
+      text: "Second",
       voiceId: "alloy",
     });
     const key3 = buildTtsCacheKey({
@@ -289,6 +423,7 @@ describe("TtsAudioCache", () => {
       providerId: "openai",
       sentenceId: "s_3",
       speed: 1,
+      text: "Third",
       voiceId: "alloy",
     });
 
@@ -480,5 +615,137 @@ describe("AudioCppProvider graceful degradation & ModelManager", () => {
     expect(await manager.getModelPath("kokoro-82m")).toBe(
       path.join(customModelsDir, "tts", "kokoro-82m.gguf")
     );
+  });
+});
+
+describe("TtsSynthesisCoordinator (IPC abort + wordMap pass-through)", () => {
+  test("avoids DB document load when wordMap is provided and caches fallback loads", async () => {
+    let dbLoads = 0;
+    const seenWordMaps: unknown[] = [];
+
+    const coordinator = new TtsSynthesisCoordinator({
+      loadParsedDocument: (documentHash) => {
+        dbLoads += 1;
+        return {
+          blocks: [],
+          chunks: [],
+          metadata: {
+            createdAt: 0,
+            documentHash,
+            fileName: "test.pdf",
+            filePath: "/tmp/test.pdf",
+            lastOpenedAt: 0,
+            pageCount: 1,
+            title: "Test",
+          },
+          outline: [],
+          pages: [],
+          sections: [],
+          sentences: [
+            makeSentence({
+              id: "s_1",
+              wordMap: [
+                {
+                  sourceEndChar: 5,
+                  sourceStartChar: 0,
+                  spokenEndChar: 5,
+                  spokenIndex: 0,
+                  spokenStartChar: 0,
+                  spokenWord: "Hello",
+                },
+              ],
+            }),
+          ],
+        };
+      },
+      synthesize: (req) => {
+        seenWordMaps.push(req.wordMap);
+        return Promise.resolve({
+          audioData: new Uint8Array([1, 2]),
+          durationMs: 100,
+          mimeType: "audio/wav",
+          timestampSupport: "none",
+        });
+      },
+    });
+
+    const providedMap = [
+      {
+        sourceEndChar: 4,
+        sourceStartChar: 0,
+        spokenEndChar: 4,
+        spokenIndex: 0,
+        spokenStartChar: 0,
+        spokenWord: "Test",
+      },
+    ];
+    await coordinator.synthesize({
+      documentHash: "doc-1",
+      providerId: "audio-cpp",
+      sentenceId: "s_1",
+      speed: 1,
+      text: "Test",
+      voiceId: "af_heart",
+      wordMap: providedMap,
+    });
+    expect(dbLoads).toBe(0);
+    expect(seenWordMaps[0]).toEqual(providedMap);
+
+    // Fallback when wordMap is omitted loads once and caches
+    await coordinator.synthesize({
+      documentHash: "doc-1",
+      providerId: "audio-cpp",
+      sentenceId: "s_1",
+      speed: 1,
+      text: "Hello",
+      voiceId: "af_heart",
+    });
+    await coordinator.synthesize({
+      documentHash: "doc-1",
+      providerId: "audio-cpp",
+      sentenceId: "s_1",
+      speed: 1,
+      text: "Hello",
+      voiceId: "af_heart",
+    });
+    expect(dbLoads).toBe(1);
+    expect(seenWordMaps[1]).toHaveLength(1);
+    expect(seenWordMaps[2]).toHaveLength(1);
+  });
+
+  test("cancels active synthesis request via requestId and cleans up on AbortError", async () => {
+    let observedSignal: AbortSignal | undefined;
+    const coordinator = new TtsSynthesisCoordinator({
+      loadParsedDocument: () => null,
+      synthesize: (req) => {
+        observedSignal = req.signal;
+        const deferred = Promise.withResolvers<SynthesizedAudio>();
+        req.signal.addEventListener(
+          "abort",
+          () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            deferred.reject(err);
+          },
+          { once: true }
+        );
+        return deferred.promise;
+      },
+    });
+
+    const pending = coordinator.synthesize({
+      providerId: "openai",
+      requestId: "req-abort-1",
+      speed: 1,
+      text: "Hello",
+      voiceId: "alloy",
+      wordMap: [],
+    });
+
+    expect(coordinator.cancel("req-abort-1")).toBe(true);
+    expect(observedSignal?.aborted).toBe(true);
+    expect(coordinator.cancel("req-abort-1")).toBe(false);
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 });

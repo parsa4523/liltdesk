@@ -165,6 +165,7 @@ export class TtsService {
           providerId: request.providerId,
           sentenceId: request.sentenceId,
           speed: request.speed,
+          text: request.text,
           voiceId: request.voiceId,
         })
       : null;

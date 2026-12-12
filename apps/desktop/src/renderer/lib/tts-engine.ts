@@ -1,6 +1,9 @@
 import PQueue from "p-queue";
 
-import type { SentenceSpan } from "../../shared/types/document";
+import type {
+  SentenceSpan,
+  SpokenWordMapping,
+} from "../../shared/types/document";
 import type {
   LiveRangeEvent,
   SkipRules,
@@ -10,82 +13,31 @@ import type {
   TtsProviderId,
   WordTiming,
 } from "../../shared/types/tts";
+import { buildTtsChunks, resolveChunkWordRange } from "./tts-chunker";
+import type { TtsChunk } from "./tts-chunker";
 
-const LOOKAHEAD_COUNT = 3;
-const LOOKAHEAD_CONCURRENCY = 2;
+export { getEffectiveSpeechText, shouldSkipSentence } from "./tts-chunker";
+export type { TtsChunk, TtsChunkSegment } from "./tts-chunker";
+
+const ACTIVE_SYNTHESIS_PRIORITY = 10;
+const LOOKAHEAD_SYNTHESIS_PRIORITY = 0;
 const MAX_BUFFER_CACHE_ENTRIES = 16;
-const EQUATION_NUMBER_RE = /\(\s*(?<num>\d+(?:\.\d+)?)\s*\)\s*$/u;
-const EQUATION_PREFIX_RE = /(?:eq(?:uation)?\.?\s*)(?<num>\d+(?:\.\d+)?)/iu;
 
-/**
- * Determines whether a sentence should be skipped by TTS playback according to
- * the active SkipRules (SPEC §5.4).
- */
-export const shouldSkipSentence = (
-  sentence: SentenceSpan,
-  rules: SkipRules
-): boolean => {
-  const effectiveText = (sentence.speakableText || sentence.rawText).trim();
-  if (!effectiveText) {
-    return true;
-  }
+export interface ProviderQueueConfig {
+  concurrency: number;
+  lookahead: number;
+}
 
-  switch (sentence.blockType) {
-    case "header_footer": {
-      return rules.skipHeadersFooters;
-    }
-    case "page_number": {
-      return rules.skipPageNumbers;
-    }
-    case "footnote": {
-      return rules.skipFootnotes;
-    }
-    case "caption": {
-      return rules.skipCaptions;
-    }
-    case "table": {
-      return rules.skipTables;
-    }
-    case "references": {
-      return rules.skipReferences;
-    }
-    case "code":
-    case "math": {
-      if (!rules.skipCodeAndMath) {
-        return false;
-      }
-      return !rules.speakMathPlaceholder;
-    }
-    default: {
-      return false;
-    }
-  }
-};
-
-/**
- * Computes the text sent to TTS synthesis for a sentence, substituting short
- * placeholders for math/code blocks when `speakMathPlaceholder` is active.
- */
-export const getEffectiveSpeechText = (
-  sentence: SentenceSpan,
-  rules: SkipRules
-): string => {
-  if (sentence.blockType === "math" && rules.speakMathPlaceholder) {
-    const raw = sentence.rawText.trim();
-    const numMatch =
-      EQUATION_NUMBER_RE.exec(raw) ?? EQUATION_PREFIX_RE.exec(raw);
-    if (numMatch?.groups?.num) {
-      return `Equation ${numMatch.groups.num}`;
-    }
-    return "Equation";
-  }
-
-  if (sentence.blockType === "code" && rules.speakMathPlaceholder) {
-    return "Code block";
-  }
-
-  return (sentence.speakableText || sentence.rawText).trim();
-};
+export const PROVIDER_QUEUE_CONFIG: Record<TtsProviderId, ProviderQueueConfig> =
+  {
+    "audio-cpp": { concurrency: 1, lookahead: 4 },
+    cartesia: { concurrency: 3, lookahead: 4 },
+    "edge-tts": { concurrency: 3, lookahead: 4 },
+    elevenlabs: { concurrency: 3, lookahead: 4 },
+    "macos-native": { concurrency: 1, lookahead: 0 },
+    openai: { concurrency: 3, lookahead: 4 },
+    "openai-compatible": { concurrency: 3, lookahead: 4 },
+  };
 
 /**
  * Implements SPEC §5.1 word highlighting policy:
@@ -108,6 +60,7 @@ export const shouldHighlightWords = (
 };
 
 export interface TtsEngineTransport {
+  cancelTtsSynthesis?: (requestId: string) => Promise<void>;
   speakLiveTts: (input: {
     sentenceId?: string;
     speed: number;
@@ -120,10 +73,12 @@ export interface TtsEngineTransport {
     documentHash?: string;
     providerId: TtsProviderId;
     rawText?: string;
+    requestId?: string;
     sentenceId?: string;
     speed: number;
     text: string;
     voiceId: string;
+    wordMap?: SpokenWordMapping[];
   }) => Promise<SynthesizedAudio>;
 }
 
@@ -135,9 +90,9 @@ export interface SyncedTtsEngineOptions {
   transport?: TtsEngineTransport;
 }
 
-interface DecodedSentenceItem {
+interface DecodedChunkItem {
   buffer: AudioBuffer;
-  sentenceId: string;
+  chunk: TtsChunk;
   timestampSupport: TimestampSupport;
   wordTimings?: WordTiming[];
 }
@@ -155,6 +110,17 @@ const getDefaultTransport = (): TtsEngineTransport => {
       throw new Error("Desktop IPC bridge is unavailable for TTS synthesis.");
     },
   };
+};
+
+const hashSpeechText = (text: string): string => {
+  let h1 = 2_166_136_261;
+  let h2 = 2_654_435_761;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    h1 = (h1 * 31 + code) % 2_147_483_647;
+    h2 = (h2 * 131 + code) % 2_147_483_629;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 };
 
 const findActiveWordTiming = (
@@ -208,26 +174,28 @@ export class SyncedTtsEngine {
   private audioContext: AudioContext | null = null;
   private activeSource: AudioBufferSourceNode | null = null;
   private activeSourceEndedHandler: (() => void) | null = null;
-  private rafId: number | null = null;
+  private rafId: ReturnType<typeof setTimeout> | number | null = null;
+  private rafUsesTimeout = false;
 
   private documentHash = "";
   private sentences: SentenceSpan[] = [];
   private sentenceIndexById = new Map<string, number>();
+  private chunks: TtsChunk[] = [];
+  private chunkIndexBySentenceId = new Map<string, number>();
   private skipRules: SkipRules = createDefaultSkipRules();
 
-  private currentIndex = -1;
+  private currentChunkIndex = -1;
   private playbackStartContextTime = 0;
   private pausedOffsetSec = 0;
-  private activeDecoded: DecodedSentenceItem | null = null;
+  private activeDecoded: DecodedChunkItem | null = null;
 
-  private readonly prefetchCache = new Map<
-    string,
-    Promise<DecodedSentenceItem>
-  >();
+  private readonly prefetchCache = new Map<string, Promise<DecodedChunkItem>>();
   private playbackAbortController: AbortController | null = null;
   private playbackGeneration = 0;
+  private requestSeq = 0;
 
   private activeLiveUtteranceId: string | null = null;
+  private activeLiveChunk: TtsChunk | null = null;
   private explanationResolve: (() => void) | null = null;
 
   private state: TtsPlaybackState;
@@ -235,7 +203,11 @@ export class SyncedTtsEngine {
   constructor(options: SyncedTtsEngineOptions = {}) {
     this.transport = options.transport ?? getDefaultTransport();
     this.onStateChange = options.onStateChange;
-    this.lookaheadQueue = new PQueue({ concurrency: LOOKAHEAD_CONCURRENCY });
+
+    const initialProviderId = options.initialProviderId ?? "macos-native";
+    this.lookaheadQueue = new PQueue({
+      concurrency: PROVIDER_QUEUE_CONFIG[initialProviderId].concurrency,
+    });
 
     this.state = {
       activePageNumber: null,
@@ -247,7 +219,7 @@ export class SyncedTtsEngine {
       isPaused: false,
       isPlaying: false,
       listenMode: false,
-      providerId: options.initialProviderId ?? "macos-native",
+      providerId: initialProviderId,
       speakingExplanation: false,
       speed: options.initialSpeed ?? 1,
       voiceId:
@@ -257,6 +229,10 @@ export class SyncedTtsEngine {
 
   getState(): TtsPlaybackState {
     return { ...this.state };
+  }
+
+  getChunks(): readonly TtsChunk[] {
+    return this.chunks;
   }
 
   private emitState(partial: Partial<TtsPlaybackState>): void {
@@ -274,8 +250,45 @@ export class SyncedTtsEngine {
     return this.audioContext;
   }
 
-  private getPrefetchKey(sentenceId: string): string {
-    return `${this.documentHash}:${sentenceId}:${this.state.providerId}:${this.state.voiceId}:${this.state.speed.toFixed(2)}`;
+  private createRequestId(): string {
+    if (typeof globalThis.crypto?.randomUUID === "function") {
+      return globalThis.crypto.randomUUID();
+    }
+    this.requestSeq += 1;
+    return `tts-req-${Date.now()}-${this.requestSeq}`;
+  }
+
+  private getPrefetchKey(chunk: TtsChunk): string {
+    const textHash = hashSpeechText(chunk.speakableText);
+    return `${this.documentHash}:${chunk.id}:${this.state.providerId}:${this.state.voiceId}:${this.state.speed.toFixed(2)}:${textHash}`;
+  }
+
+  private rebuildChunks(): void {
+    this.chunks = buildTtsChunks(this.sentences, this.skipRules);
+    this.chunkIndexBySentenceId.clear();
+
+    for (let i = 0; i < this.chunks.length; i += 1) {
+      const chunk = this.chunks[i];
+      if (!chunk) {
+        continue;
+      }
+      for (const sentenceId of chunk.sentenceIds) {
+        if (!this.chunkIndexBySentenceId.has(sentenceId)) {
+          this.chunkIndexBySentenceId.set(sentenceId, i);
+        }
+      }
+    }
+  }
+
+  private indexSentences(sentences: SentenceSpan[]): void {
+    this.sentences = sentences;
+    this.sentenceIndexById.clear();
+    for (let i = 0; i < sentences.length; i += 1) {
+      const sentence = sentences[i];
+      if (sentence) {
+        this.sentenceIndexById.set(sentence.id, i);
+      }
+    }
   }
 
   loadSentences(
@@ -285,18 +298,11 @@ export class SyncedTtsEngine {
   ): void {
     void this.stop();
     this.documentHash = documentHash;
-    this.sentences = sentences;
     this.skipRules = { ...skipRules };
-    this.sentenceIndexById.clear();
+    this.indexSentences(sentences);
+    this.rebuildChunks();
 
-    for (let i = 0; i < sentences.length; i += 1) {
-      const sentence = sentences[i];
-      if (sentence) {
-        this.sentenceIndexById.set(sentence.id, i);
-      }
-    }
-
-    this.currentIndex = -1;
+    this.currentChunkIndex = -1;
     this.clearPrefetchCache();
   }
 
@@ -312,41 +318,59 @@ export class SyncedTtsEngine {
     if (this.documentHash !== documentHash) {
       return;
     }
-    const activeText =
-      this.currentIndex >= 0
-        ? this.sentences[this.currentIndex]?.rawText
-        : undefined;
-    const activePage =
-      this.currentIndex >= 0
-        ? this.sentences[this.currentIndex]?.pageNumber
-        : undefined;
 
-    this.sentences = sentences;
-    this.sentenceIndexById.clear();
-    for (let i = 0; i < sentences.length; i += 1) {
-      const sentence = sentences[i];
-      if (sentence) {
-        this.sentenceIndexById.set(sentence.id, i);
-      }
-    }
+    const activeSentence = this.state.activeSentenceId
+      ? this.sentences[
+          this.sentenceIndexById.get(this.state.activeSentenceId) ?? -1
+        ]
+      : undefined;
+    const fallbackSentenceId =
+      this.currentChunkIndex >= 0
+        ? this.chunks[this.currentChunkIndex]?.primarySentenceId
+        : undefined;
+    const refSentence =
+      activeSentence ??
+      (fallbackSentenceId
+        ? this.sentences[this.sentenceIndexById.get(fallbackSentenceId) ?? -1]
+        : undefined);
 
-    if (activeText && activePage !== undefined) {
-      const matchedIdx = sentences.findIndex(
-        (s) => s.pageNumber === activePage && s.rawText === activeText
+    this.indexSentences(sentences);
+    this.rebuildChunks();
+
+    let nextSentenceId = this.state.activeSentenceId ?? undefined;
+    if (refSentence) {
+      const matched = sentences.find(
+        (s) =>
+          s.pageNumber === refSentence.pageNumber &&
+          s.rawText === refSentence.rawText
       );
-      if (matchedIdx !== -1) {
-        this.currentIndex = matchedIdx;
-        const matched = sentences[matchedIdx];
-        if (matched && this.state.activeSentenceId !== matched.id) {
+      if (matched) {
+        nextSentenceId = matched.id;
+        if (this.state.activeSentenceId !== matched.id) {
           this.emitState({ activeSentenceId: matched.id });
         }
       }
     }
+
+    if (nextSentenceId) {
+      const matchedChunkIdx = this.chunkIndexBySentenceId.get(nextSentenceId);
+      if (matchedChunkIdx !== undefined) {
+        this.currentChunkIndex = matchedChunkIdx;
+      }
+    }
+
     this.clearPrefetchCache();
   }
 
   updateSkipRules(rules: SkipRules): void {
     this.skipRules = { ...rules };
+    this.rebuildChunks();
+    if (this.state.activeSentenceId) {
+      this.currentChunkIndex = this.resolveTargetChunkIndex(
+        this.state.activeSentenceId
+      );
+    }
+    this.clearPrefetchCache();
   }
 
   setSpeed(speed: number): void {
@@ -368,6 +392,8 @@ export class SyncedTtsEngine {
     ) {
       return;
     }
+    this.lookaheadQueue.concurrency =
+      PROVIDER_QUEUE_CONFIG[providerId].concurrency;
     this.clearPrefetchCache();
     this.emitState({ providerId, voiceId });
     if (this.state.isPlaying && this.state.activeSentenceId) {
@@ -375,46 +401,70 @@ export class SyncedTtsEngine {
     }
   }
 
-  private findNextPlayableIndex(startIndex: number, direction: 1 | -1): number {
-    let idx = startIndex;
-    while (idx >= 0 && idx < this.sentences.length) {
-      const sentence = this.sentences[idx];
-      if (sentence && !shouldSkipSentence(sentence, this.skipRules)) {
-        return idx;
-      }
-      idx += direction;
+  private resolveTargetChunkIndex(sentenceId?: string): number {
+    if (this.chunks.length === 0) {
+      return -1;
     }
+
+    if (!sentenceId) {
+      return this.currentChunkIndex >= 0 &&
+        this.currentChunkIndex < this.chunks.length
+        ? this.currentChunkIndex
+        : 0;
+    }
+
+    const direct = this.chunkIndexBySentenceId.get(sentenceId);
+    if (direct !== undefined) {
+      return direct;
+    }
+
+    const rawStartIndex = this.sentenceIndexById.get(sentenceId);
+    if (rawStartIndex === undefined) {
+      return -1;
+    }
+
+    for (let i = rawStartIndex; i < this.sentences.length; i += 1) {
+      const candidate = this.sentences[i];
+      if (!candidate) {
+        continue;
+      }
+      const chunkIdx = this.chunkIndexBySentenceId.get(candidate.id);
+      if (chunkIdx !== undefined) {
+        return chunkIdx;
+      }
+    }
+
     return -1;
   }
 
-  async playFromSentence(sentenceId?: string): Promise<void> {
-    if (this.sentences.length === 0) {
-      return;
-    }
-
-    let startIndex = 0;
-    if (sentenceId) {
-      const found = this.sentenceIndexById.get(sentenceId);
-      if (found === undefined) {
-        return;
-      }
-      startIndex = found;
-    } else if (this.currentIndex >= 0) {
-      startIndex = this.currentIndex;
-    }
-
-    const playableIndex = this.findNextPlayableIndex(startIndex, 1);
-    if (playableIndex === -1) {
+  private async playChunkAtIndex(chunkIndex: number): Promise<void> {
+    if (chunkIndex < 0 || chunkIndex >= this.chunks.length) {
       await this.stop();
       return;
     }
 
     this.cancelInFlight();
     this.pausedOffsetSec = 0;
-    this.currentIndex = playableIndex;
+    this.currentChunkIndex = chunkIndex;
 
     const generation = this.playbackGeneration;
-    await this.playIndex(playableIndex, 0, generation);
+    await this.playIndex(chunkIndex, 0, generation);
+  }
+
+  async playFromSentence(sentenceId?: string): Promise<void> {
+    if (this.chunks.length === 0) {
+      return;
+    }
+
+    const targetChunkIndex = this.resolveTargetChunkIndex(sentenceId);
+    if (targetChunkIndex === -1) {
+      if (sentenceId && this.sentenceIndexById.has(sentenceId)) {
+        await this.stop();
+      }
+      return;
+    }
+
+    await this.playChunkAtIndex(targetChunkIndex);
   }
 
   private async playIndex(
@@ -422,15 +472,15 @@ export class SyncedTtsEngine {
     offsetSec: number,
     generation: number
   ): Promise<void> {
-    const sentence = this.sentences[index];
-    if (!sentence || generation !== this.playbackGeneration) {
+    const chunk = this.chunks[index];
+    if (!chunk || generation !== this.playbackGeneration) {
       return;
     }
 
-    this.currentIndex = index;
+    this.currentChunkIndex = index;
     this.emitState({
-      activePageNumber: sentence.pageNumber,
-      activeSentenceId: sentence.id,
+      activePageNumber: chunk.pageNumber,
+      activeSentenceId: chunk.primarySentenceId,
       activeWordRange: null,
       error: null,
       isLoading: true,
@@ -439,14 +489,19 @@ export class SyncedTtsEngine {
     });
 
     if (this.state.providerId === "macos-native") {
-      await this.playLiveSentence(sentence, generation);
+      await this.playLiveChunk(chunk, generation);
       return;
     }
 
-    this.scheduleLookahead(index, generation);
-
     try {
-      const decoded = await this.fetchAndDecodeSentence(sentence, generation);
+      const activePromise = this.fetchAndDecodeChunk(
+        chunk,
+        generation,
+        ACTIVE_SYNTHESIS_PRIORITY
+      );
+      this.scheduleLookahead(index, generation);
+
+      const decoded = await activePromise;
       if (generation !== this.playbackGeneration) {
         return;
       }
@@ -484,7 +539,7 @@ export class SyncedTtsEngine {
         this.activeSource = null;
         this.activeSourceEndedHandler = null;
         this.stopWordSyncLoop();
-        void this.advanceAfterSentence(index, generation);
+        void this.advanceAfterChunk(index, generation);
       };
       this.activeSourceEndedHandler = onEnded;
       source.addEventListener("ended", onEnded, { once: true });
@@ -503,7 +558,7 @@ export class SyncedTtsEngine {
         decoded.wordTimings &&
         decoded.wordTimings.length > 0
       ) {
-        this.startWordSyncLoop(decoded.wordTimings, generation);
+        this.startWordSyncLoop(chunk, decoded.wordTimings, generation);
       }
     } catch (error) {
       if (generation !== this.playbackGeneration) {
@@ -520,17 +575,17 @@ export class SyncedTtsEngine {
     }
   }
 
-  private async playLiveSentence(
-    sentence: SentenceSpan,
+  private async playLiveChunk(
+    chunk: TtsChunk,
     generation: number
   ): Promise<void> {
-    const utteranceId = `live-${generation}-${sentence.id}`;
+    const utteranceId = `live-${generation}-${chunk.id}`;
     this.activeLiveUtteranceId = utteranceId;
-    const text = getEffectiveSpeechText(sentence, this.skipRules);
+    this.activeLiveChunk = chunk;
 
     this.emitState({
-      activePageNumber: sentence.pageNumber,
-      activeSentenceId: sentence.id,
+      activePageNumber: chunk.pageNumber,
+      activeSentenceId: chunk.primarySentenceId,
       activeWordRange: null,
       error: null,
       isLoading: false,
@@ -540,9 +595,9 @@ export class SyncedTtsEngine {
 
     try {
       await this.transport.speakLiveTts({
-        sentenceId: sentence.id,
+        sentenceId: chunk.primarySentenceId,
         speed: this.state.speed,
-        text,
+        text: chunk.speakableText,
         utteranceId,
         voiceId: this.state.voiceId,
       });
@@ -567,6 +622,7 @@ export class SyncedTtsEngine {
 
     if (event.finished) {
       this.activeLiveUtteranceId = null;
+      this.activeLiveChunk = null;
       if (this.explanationResolve) {
         const resolve = this.explanationResolve;
         this.explanationResolve = null;
@@ -576,12 +632,25 @@ export class SyncedTtsEngine {
 
       if (this.state.isPlaying && !this.state.isPaused) {
         const generation = this.playbackGeneration;
-        void this.advanceAfterSentence(this.currentIndex, generation);
+        void this.advanceAfterChunk(this.currentChunkIndex, generation);
       }
       return;
     }
 
     if (!this.state.speakingExplanation && event.endChar > event.startChar) {
+      const liveChunk = this.activeLiveChunk;
+      if (liveChunk) {
+        const resolved = resolveChunkWordRange(liveChunk, event, "spoken");
+        if (resolved) {
+          this.emitState({
+            activePageNumber: resolved.pageNumber,
+            activeSentenceId: resolved.sentenceId,
+            activeWordRange: resolved.wordRange,
+          });
+          return;
+        }
+      }
+
       this.emitState({
         activeWordRange: {
           endChar: event.endChar,
@@ -591,15 +660,15 @@ export class SyncedTtsEngine {
     }
   }
 
-  private async advanceAfterSentence(
+  private async advanceAfterChunk(
     finishedIndex: number,
     generation: number
   ): Promise<void> {
     if (generation !== this.playbackGeneration) {
       return;
     }
-    const nextIndex = this.findNextPlayableIndex(finishedIndex + 1, 1);
-    if (nextIndex === -1) {
+    const nextIndex = finishedIndex + 1;
+    if (nextIndex >= this.chunks.length) {
       await this.stop();
       return;
     }
@@ -608,24 +677,25 @@ export class SyncedTtsEngine {
   }
 
   private scheduleLookahead(currentIndex: number, generation: number): void {
-    if (this.state.providerId === "macos-native") {
+    const { lookahead } = PROVIDER_QUEUE_CONFIG[this.state.providerId];
+    if (lookahead <= 0 || this.state.providerId === "macos-native") {
       return;
     }
 
-    let scheduled = 0;
-    let cursor = currentIndex + 1;
-
-    while (scheduled < LOOKAHEAD_COUNT && cursor < this.sentences.length) {
-      const candidate = this.sentences[cursor];
-      cursor += 1;
-      if (!candidate || shouldSkipSentence(candidate, this.skipRules)) {
+    const endIndex = Math.min(this.chunks.length, currentIndex + 1 + lookahead);
+    for (let cursor = currentIndex + 1; cursor < endIndex; cursor += 1) {
+      const candidate = this.chunks[cursor];
+      if (!candidate) {
         continue;
       }
-      scheduled += 1;
-      const key = this.getPrefetchKey(candidate.id);
+      const key = this.getPrefetchKey(candidate);
       if (!this.prefetchCache.has(key)) {
         void ignoreRejection(
-          this.fetchAndDecodeSentence(candidate, generation)
+          this.fetchAndDecodeChunk(
+            candidate,
+            generation,
+            LOOKAHEAD_SYNTHESIS_PRIORITY
+          )
         );
       }
     }
@@ -633,7 +703,7 @@ export class SyncedTtsEngine {
 
   private async removeFailedCacheEntry(
     cacheKey: string,
-    taskPromise: Promise<DecodedSentenceItem>
+    taskPromise: Promise<DecodedChunkItem>
   ): Promise<void> {
     try {
       await taskPromise;
@@ -644,11 +714,41 @@ export class SyncedTtsEngine {
     }
   }
 
-  private fetchAndDecodeSentence(
-    sentence: SentenceSpan,
-    generation: number
-  ): Promise<DecodedSentenceItem> {
-    const cacheKey = this.getPrefetchKey(sentence.id);
+  private async synthesizeWithAbort(
+    input: Omit<
+      Parameters<TtsEngineTransport["synthesizeSpeech"]>[0],
+      "requestId"
+    >,
+    signal?: AbortSignal
+  ): Promise<SynthesizedAudio> {
+    if (signal?.aborted) {
+      throw new Error("Playback cancelled");
+    }
+
+    const requestId = this.createRequestId();
+    const onAbort = (): void => {
+      void ignoreRejection(
+        this.transport.cancelTtsSynthesis?.(requestId) ?? Promise.resolve()
+      );
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      return await this.transport.synthesizeSpeech({
+        ...input,
+        requestId,
+      });
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private fetchAndDecodeChunk(
+    chunk: TtsChunk,
+    generation: number,
+    priority: number
+  ): Promise<DecodedChunkItem> {
+    const cacheKey = this.getPrefetchKey(chunk);
     const existing = this.prefetchCache.get(cacheKey);
     if (existing) {
       return existing;
@@ -656,21 +756,24 @@ export class SyncedTtsEngine {
 
     const signal = this.playbackAbortController?.signal;
     const taskPromise = this.lookaheadQueue.add(
-      async (): Promise<DecodedSentenceItem> => {
+      async (): Promise<DecodedChunkItem> => {
         if (generation !== this.playbackGeneration || signal?.aborted) {
           throw new Error("Playback cancelled");
         }
 
-        const speechText = getEffectiveSpeechText(sentence, this.skipRules);
-        const synthesized = await this.transport.synthesizeSpeech({
-          documentHash: this.documentHash || undefined,
-          providerId: this.state.providerId,
-          rawText: sentence.rawText,
-          sentenceId: sentence.id,
-          speed: this.state.speed,
-          text: speechText,
-          voiceId: this.state.voiceId,
-        });
+        const synthesized = await this.synthesizeWithAbort(
+          {
+            documentHash: this.documentHash || undefined,
+            providerId: this.state.providerId,
+            rawText: chunk.rawText,
+            sentenceId: chunk.primarySentenceId,
+            speed: this.state.speed,
+            text: chunk.speakableText,
+            voiceId: this.state.voiceId,
+            wordMap: chunk.wordMap,
+          },
+          signal
+        );
 
         if (generation !== this.playbackGeneration || signal?.aborted) {
           throw new Error("Playback cancelled");
@@ -685,13 +788,13 @@ export class SyncedTtsEngine {
 
         return {
           buffer,
-          sentenceId: sentence.id,
+          chunk,
           timestampSupport: synthesized.timestampSupport,
           wordTimings: synthesized.wordTimings,
         };
       },
-      { signal }
-    ) as Promise<DecodedSentenceItem>;
+      { priority, signal }
+    ) as Promise<DecodedChunkItem>;
 
     this.prefetchCache.set(cacheKey, taskPromise);
     this.prunePrefetchCache();
@@ -715,10 +818,21 @@ export class SyncedTtsEngine {
   }
 
   private startWordSyncLoop(
+    chunk: TtsChunk,
     timings: readonly WordTiming[],
     generation: number
   ): void {
     this.stopWordSyncLoop();
+
+    const scheduleTick = (fn: () => void): void => {
+      if (typeof requestAnimationFrame === "function") {
+        this.rafUsesTimeout = false;
+        this.rafId = requestAnimationFrame(fn);
+      } else {
+        this.rafUsesTimeout = true;
+        this.rafId = setTimeout(fn, 16);
+      }
+    };
 
     const tick = (): void => {
       if (
@@ -736,31 +850,41 @@ export class SyncedTtsEngine {
       const prev = this.state.activeWordRange;
 
       if (activeWord) {
-        if (
-          !prev ||
-          prev.startChar !== activeWord.startChar ||
-          prev.endChar !== activeWord.endChar
-        ) {
-          this.emitState({
-            activeWordRange: {
-              endChar: activeWord.endChar,
-              startChar: activeWord.startChar,
-            },
-          });
+        const resolved = resolveChunkWordRange(chunk, activeWord, "raw");
+        if (resolved) {
+          const nextRange = resolved.wordRange;
+          const sentenceChanged =
+            this.state.activeSentenceId !== resolved.sentenceId ||
+            this.state.activePageNumber !== resolved.pageNumber;
+          const rangeChanged =
+            prev?.startChar !== nextRange?.startChar ||
+            prev?.endChar !== nextRange?.endChar;
+
+          if (sentenceChanged || rangeChanged) {
+            this.emitState({
+              activePageNumber: resolved.pageNumber,
+              activeSentenceId: resolved.sentenceId,
+              activeWordRange: nextRange,
+            });
+          }
         }
       } else if (prev !== null) {
         this.emitState({ activeWordRange: null });
       }
 
-      this.rafId = requestAnimationFrame(tick);
+      scheduleTick(tick);
     };
 
-    this.rafId = requestAnimationFrame(tick);
+    scheduleTick(tick);
   }
 
   private stopWordSyncLoop(): void {
     if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
+      if (this.rafUsesTimeout) {
+        clearTimeout(this.rafId);
+      } else if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.rafId as number);
+      }
       this.rafId = null;
     }
   }
@@ -793,6 +917,7 @@ export class SyncedTtsEngine {
 
     if (this.activeLiveUtteranceId) {
       this.activeLiveUtteranceId = null;
+      this.activeLiveChunk = null;
       void ignoreRejection(this.transport.stopLiveTts());
     }
   }
@@ -805,6 +930,7 @@ export class SyncedTtsEngine {
     if (this.state.providerId === "macos-native") {
       this.playbackGeneration += 1;
       this.activeLiveUtteranceId = null;
+      this.activeLiveChunk = null;
       await ignoreRejection(this.transport.stopLiveTts());
       this.emitState({
         isLoading: false,
@@ -833,9 +959,9 @@ export class SyncedTtsEngine {
   }
 
   async resume(): Promise<void> {
-    if (!this.state.isPaused || this.currentIndex < 0) {
-      if (this.currentIndex >= 0 && !this.state.isPlaying) {
-        await this.playFromSentence(this.sentences[this.currentIndex]?.id);
+    if (!this.state.isPaused || this.currentChunkIndex < 0) {
+      if (this.currentChunkIndex >= 0 && !this.state.isPlaying) {
+        await this.playChunkAtIndex(this.currentChunkIndex);
       }
       return;
     }
@@ -844,16 +970,22 @@ export class SyncedTtsEngine {
     const generation = this.playbackGeneration;
     this.playbackAbortController = new AbortController();
 
+    const currentChunk = this.chunks[this.currentChunkIndex];
     if (
       this.state.providerId !== "macos-native" &&
       this.activeDecoded &&
-      this.activeDecoded.sentenceId === this.sentences[this.currentIndex]?.id
+      currentChunk &&
+      this.activeDecoded.chunk.id === currentChunk.id
     ) {
-      await this.playIndex(this.currentIndex, this.pausedOffsetSec, generation);
+      await this.playIndex(
+        this.currentChunkIndex,
+        this.pausedOffsetSec,
+        generation
+      );
       return;
     }
 
-    await this.playIndex(this.currentIndex, 0, generation);
+    await this.playIndex(this.currentChunkIndex, 0, generation);
   }
 
   stop(): Promise<void> {
@@ -880,31 +1012,25 @@ export class SyncedTtsEngine {
   }
 
   async nextSentence(): Promise<void> {
-    if (this.sentences.length === 0) {
+    if (this.chunks.length === 0) {
       return;
     }
-    const nextIdx = this.findNextPlayableIndex(this.currentIndex + 1, 1);
-    if (nextIdx === -1) {
+    const nextIdx = this.currentChunkIndex + 1;
+    if (nextIdx >= this.chunks.length) {
       return;
     }
-    const target = this.sentences[nextIdx];
-    if (target) {
-      await this.playFromSentence(target.id);
-    }
+    await this.playChunkAtIndex(nextIdx);
   }
 
   async prevSentence(): Promise<void> {
-    if (this.sentences.length === 0) {
+    if (this.chunks.length === 0) {
       return;
     }
-    const prevIdx = this.findNextPlayableIndex(this.currentIndex - 1, -1);
-    if (prevIdx === -1) {
+    const prevIdx = this.currentChunkIndex - 1;
+    if (prevIdx < 0) {
       return;
     }
-    const target = this.sentences[prevIdx];
-    if (target) {
-      await this.playFromSentence(target.id);
-    }
+    await this.playChunkAtIndex(prevIdx);
   }
 
   /**
@@ -928,6 +1054,10 @@ export class SyncedTtsEngine {
 
     this.playbackGeneration += 1;
     const generation = this.playbackGeneration;
+    this.playbackAbortController?.abort();
+    const controller = new AbortController();
+    this.playbackAbortController = controller;
+
     this.emitState({
       error: null,
       speakingExplanation: true,
@@ -937,6 +1067,7 @@ export class SyncedTtsEngine {
       if (this.state.providerId === "macos-native") {
         const utteranceId = `explanation-${generation}`;
         this.activeLiveUtteranceId = utteranceId;
+        this.activeLiveChunk = null;
         const deferred = Promise.withResolvers<boolean>();
         this.explanationResolve = () => {
           deferred.resolve(true);
@@ -954,15 +1085,21 @@ export class SyncedTtsEngine {
           throw error;
         }
       } else {
-        const synthesized = await this.transport.synthesizeSpeech({
-          providerId: this.state.providerId,
-          rawText: trimmed,
-          speed: this.state.speed,
-          text: trimmed,
-          voiceId: this.state.voiceId,
-        });
+        const synthesized = await this.synthesizeWithAbort(
+          {
+            providerId: this.state.providerId,
+            rawText: trimmed,
+            speed: this.state.speed,
+            text: trimmed,
+            voiceId: this.state.voiceId,
+          },
+          controller.signal
+        );
 
-        if (generation !== this.playbackGeneration) {
+        if (
+          generation !== this.playbackGeneration ||
+          controller.signal.aborted
+        ) {
           return;
         }
 
@@ -977,7 +1114,10 @@ export class SyncedTtsEngine {
         ) as ArrayBuffer;
         const decodedBuffer = await ctx.decodeAudioData(arrayBuf);
 
-        if (generation !== this.playbackGeneration) {
+        if (
+          generation !== this.playbackGeneration ||
+          controller.signal.aborted
+        ) {
           return;
         }
 
@@ -997,6 +1137,13 @@ export class SyncedTtsEngine {
         source.addEventListener("ended", onEnded, { once: true });
         source.start(0);
         await finished.promise;
+      }
+    } catch (error) {
+      if (
+        generation === this.playbackGeneration &&
+        !controller.signal.aborted
+      ) {
+        throw error;
       }
     } finally {
       this.emitState({ speakingExplanation: false });

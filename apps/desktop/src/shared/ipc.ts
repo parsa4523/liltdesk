@@ -24,6 +24,7 @@ import type {
   ParsedDocument,
   PdfAnnotation,
   RecentDocument,
+  SpokenWordMapping,
 } from "./types/document";
 import type {
   AppSettings,
@@ -93,6 +94,7 @@ export const IPC_CHANNELS = {
   SECRETS_STATUS: "secrets:status",
   SETTINGS_GET: "settings:get",
   SETTINGS_UPDATE: "settings:update",
+  TTS_CANCEL_SYNTHESIS: "tts:cancel-synthesis",
   TTS_CLEAR_CACHE: "tts:clear-cache",
   TTS_LIST_VOICES: "tts:list-voices",
   TTS_SPEAK_LIVE: "tts:speak-live",
@@ -175,6 +177,20 @@ export const CreateAnnotationPayloadSchema = z.object({
   sentenceIds: z.array(z.string()),
 });
 
+export const SpokenWordMappingSchema = z.object({
+  sourceEndChar: z.number().int().min(0),
+  sourceStartChar: z.number().int().min(0),
+  sourceWordIndex: z.number().int().min(0).optional(),
+  spokenEndChar: z.number().int().min(0),
+  spokenIndex: z.number().int().min(0),
+  spokenStartChar: z.number().int().min(0),
+  spokenWord: z.string(),
+});
+
+export const TtsCancelSynthesisPayloadSchema = z.object({
+  requestId: z.string().min(1),
+});
+
 export const TtsSynthesizePayloadSchema = z.object({
   documentHash: z.string().optional(),
   providerId: z.enum([
@@ -187,10 +203,12 @@ export const TtsSynthesizePayloadSchema = z.object({
     "edge-tts",
   ]),
   rawText: z.string().optional(),
+  requestId: z.string().min(1).optional(),
   sentenceId: z.string().optional(),
   speed: z.number().min(0.5).max(3),
   text: z.string().min(1),
   voiceId: z.string().min(1),
+  wordMap: z.array(SpokenWordMappingSchema).optional(),
 });
 
 export const SendMessagePayloadSchema = z.object({
@@ -267,7 +285,10 @@ export interface DesktopApi {
     speed: number;
     documentHash?: string;
     sentenceId?: string;
+    requestId?: string;
+    wordMap?: SpokenWordMapping[];
   }) => Promise<SynthesizedAudio>;
+  cancelTtsSynthesis: (requestId: string) => Promise<void>;
   speakLiveTts: (input: {
     utteranceId: string;
     sentenceId?: string;
