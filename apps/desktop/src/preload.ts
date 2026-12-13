@@ -31,6 +31,8 @@ const subscribe = <T>(
 const api: DesktopApi = {
   cancelChatStream: (requestId) =>
     ipcRenderer.invoke(IPC_CHANNELS.AI_CANCEL_STREAM, { requestId }),
+  cancelLocalModelDownload: (modelId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODELS_CANCEL_DOWNLOAD, { modelId }),
   cancelTtsSynthesis: (requestId) =>
     ipcRenderer.invoke(IPC_CHANNELS.TTS_CANCEL_SYNTHESIS, { requestId }),
   clearTtsCache: (documentHash) =>
@@ -64,6 +66,10 @@ const api: DesktopApi = {
     ipcRenderer.invoke(IPC_CHANNELS.MODELS_DOWNLOAD, { modelId }),
   exportDocument: (request) =>
     ipcRenderer.invoke(IPC_CHANNELS.EXPORT_DOCUMENT, request),
+  fetchProviderModels: (forceRefresh) =>
+    ipcRenderer.invoke(IPC_CHANNELS.AI_FETCH_PROVIDER_MODELS, {
+      forceRefresh,
+    }),
   getAppInfo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_INFO),
   getDocumentSkipRules: (documentHash) =>
     ipcRenderer.invoke(IPC_CHANNELS.DOC_GET_SKIP_RULES, { documentHash }),

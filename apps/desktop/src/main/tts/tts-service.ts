@@ -50,6 +50,14 @@ export interface TtsSynthesizeRequest {
   wordMap?: SpokenWordMapping[];
 }
 
+const isAudioCppModel = (modelId: LocalModelId): boolean =>
+  modelId === "kokoro-82m" ||
+  modelId === "kokoro-82m-bf16" ||
+  modelId === "piper-lessac-medium" ||
+  modelId === "kitten-tts-mini" ||
+  modelId === "mms-300m-aligner" ||
+  modelId === "qwen3-forced-aligner";
+
 export class TtsService {
   private readonly getSettings: () => AppSettings;
   private readonly cache: TtsAudioCache;
@@ -78,8 +86,10 @@ export class TtsService {
 
     this.audioCppProvider = new AudioCppProvider({
       fetchImpl: options.fetchImpl,
+      getAlignerModelId: () => this.getSettings().tts.audioCppAlignerModelId,
       getBinaryPath: () => this.getSettings().tts.audioCppBinaryPath,
       getPort: () => this.getSettings().tts.audioCppPort,
+      getTtsModelId: () => this.getSettings().tts.audioCppTtsModelId,
       modelManager: this.modelManager,
     });
 
@@ -237,6 +247,10 @@ export class TtsService {
     return this.modelManager.listModels();
   }
 
+  cancelModelDownload(modelId: LocalModelId): boolean {
+    return this.modelManager.cancelDownload(modelId);
+  }
+
   async downloadModel(
     modelId: LocalModelId,
     onProgress?: (progress: ModelDownloadProgress) => void,
@@ -247,14 +261,14 @@ export class TtsService {
       onProgress,
       signal
     );
-    if (modelId === "kokoro-82m" || modelId === "mms-300m-aligner") {
+    if (isAudioCppModel(modelId)) {
       await this.audioCppProvider.shutdown();
     }
     return info;
   }
 
   async deleteModel(modelId: LocalModelId): Promise<void> {
-    if (modelId === "kokoro-82m" || modelId === "mms-300m-aligner") {
+    if (isAudioCppModel(modelId)) {
       await this.audioCppProvider.shutdown();
     }
     await this.modelManager.deleteModel(modelId);

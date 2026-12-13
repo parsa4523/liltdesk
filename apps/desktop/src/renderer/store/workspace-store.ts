@@ -4,6 +4,7 @@ import type {
   DiscoveredLocalModel,
   RagIndexStatus,
   ReadingContextSnapshot,
+  RemoteProviderModel,
 } from "../../shared/types/ai";
 import type {
   IngestionProgressEvent,
@@ -72,6 +73,7 @@ export interface WorkspaceStoreState {
   settings: AppSettings;
   secretStatuses: SecretKeyStatus;
   discoveredLocalModels: DiscoveredLocalModel[];
+  remoteProviderModels: RemoteProviderModel[];
 
   // Imperative viewport controller registered by PdfViewport
   viewportController: PdfViewportController | null;
@@ -104,6 +106,7 @@ export interface WorkspaceStoreState {
   setSettings: (settings: AppSettings) => void;
   setSecretStatuses: (statuses: SecretKeyStatus) => void;
   setDiscoveredLocalModels: (models: DiscoveredLocalModel[]) => void;
+  setRemoteProviderModels: (models: RemoteProviderModel[]) => void;
   registerViewportController: (
     controller: PdfViewportController | null
   ) => void;
@@ -192,6 +195,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   recentDocuments: [],
   registerViewportController: (viewportController) =>
     set({ viewportController }),
+  remoteProviderModels: [],
   removeAnnotation: (annotationId) =>
     set((state) => ({
       annotations: state.annotations.filter((item) => item.id !== annotationId),
@@ -221,6 +225,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   setIsOpeningDocument: (isOpeningDocument) => set({ isOpeningDocument }),
   setRagStatus: (ragStatus) => set({ ragStatus }),
   setRecentDocuments: (recentDocuments) => set({ recentDocuments }),
+  setRemoteProviderModels: (remoteProviderModels) =>
+    set({ remoteProviderModels }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setSecretStatuses: (secretStatuses) => set({ secretStatuses }),
   setSelection: (selection) => set({ selection }),

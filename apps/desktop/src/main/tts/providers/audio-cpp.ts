@@ -7,6 +7,8 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import type {
+  AudioCppAlignerModelId,
+  AudioCppTtsModelId,
   SyncedTTSProvider,
   SynthesizedAudio,
   TtsCapabilities,
@@ -24,8 +26,161 @@ import {
 const DEFAULT_AUDIO_CPP_PORT = 8172;
 const SERVER_STARTUP_TIMEOUT_MS = 30_000;
 const HEALTH_POLL_INTERVAL_MS = 250;
-const KOKORO_MODEL_ID = "kokoro_tts";
-const ALIGNER_MODEL_ID = "mms_forced_aligner";
+
+const AUDIO_CPP_TTS_ORDER: readonly AudioCppTtsModelId[] = [
+  "kokoro-82m",
+  "kokoro-82m-bf16",
+  "piper-lessac-medium",
+  "kitten-tts-mini",
+];
+
+const AUDIO_CPP_ALIGNER_ORDER: readonly Exclude<
+  AudioCppAlignerModelId,
+  "none"
+>[] = ["qwen3-forced-aligner", "mms-300m-aligner"];
+
+interface AudioCppTtsFamilySpec {
+  defaultVoice: string;
+  family: "kokoro_tts" | "piper_tts" | "kitten_tts";
+  requiresEspeak: boolean;
+  serverModelId: string;
+}
+
+const getTtsFamilySpec = (
+  modelId: AudioCppTtsModelId
+): AudioCppTtsFamilySpec => {
+  switch (modelId) {
+    case "piper-lessac-medium": {
+      return {
+        defaultVoice: "lessac-medium",
+        family: "piper_tts",
+        requiresEspeak: true,
+        serverModelId: "piper_tts",
+      };
+    }
+    case "kitten-tts-mini": {
+      return {
+        defaultVoice: "Leo",
+        family: "kitten_tts",
+        requiresEspeak: false,
+        serverModelId: "kitten_tts",
+      };
+    }
+    case "kokoro-82m":
+    case "kokoro-82m-bf16": {
+      return {
+        defaultVoice: "af_heart",
+        family: "kokoro_tts",
+        requiresEspeak: true,
+        serverModelId: "kokoro_tts",
+      };
+    }
+    default: {
+      return {
+        defaultVoice: "af_heart",
+        family: "kokoro_tts",
+        requiresEspeak: true,
+        serverModelId: "kokoro_tts",
+      };
+    }
+  }
+};
+
+const getAlignerFamilySpec = (
+  modelId: Exclude<AudioCppAlignerModelId, "none">
+): {
+  family: "mms_forced_aligner" | "qwen3_forced_aligner";
+  serverModelId: string;
+} => {
+  if (modelId === "qwen3-forced-aligner") {
+    return {
+      family: "qwen3_forced_aligner",
+      serverModelId: "qwen3_forced_aligner",
+    };
+  }
+  return {
+    family: "mms_forced_aligner",
+    serverModelId: "mms_forced_aligner",
+  };
+};
+
+export const PIPER_VOICES: readonly VoiceProfile[] = [
+  {
+    gender: "female",
+    id: "lessac-medium",
+    isLocal: true,
+    language: "en-US",
+    name: "Piper Lessac (US English)",
+    providerId: "audio-cpp",
+  },
+];
+
+export const KITTEN_VOICES: readonly VoiceProfile[] = [
+  {
+    gender: "male",
+    id: "Leo",
+    isLocal: true,
+    language: "en-US",
+    name: "Kitten Leo (English)",
+    providerId: "audio-cpp",
+  },
+  {
+    gender: "female",
+    id: "Bella",
+    isLocal: true,
+    language: "en-US",
+    name: "Kitten Bella (English)",
+    providerId: "audio-cpp",
+  },
+  {
+    gender: "female",
+    id: "Kiki",
+    isLocal: true,
+    language: "en-US",
+    name: "Kitten Kiki (English)",
+    providerId: "audio-cpp",
+  },
+  {
+    gender: "male",
+    id: "Jasper",
+    isLocal: true,
+    language: "en-US",
+    name: "Kitten Jasper (English)",
+    providerId: "audio-cpp",
+  },
+  {
+    gender: "female",
+    id: "Luna",
+    isLocal: true,
+    language: "en-US",
+    name: "Kitten Luna (English)",
+    providerId: "audio-cpp",
+  },
+  {
+    gender: "male",
+    id: "Bruno",
+    isLocal: true,
+    language: "en-US",
+    name: "Kitten Bruno (English)",
+    providerId: "audio-cpp",
+  },
+  {
+    gender: "female",
+    id: "Rosie",
+    isLocal: true,
+    language: "en-US",
+    name: "Kitten Rosie (English)",
+    providerId: "audio-cpp",
+  },
+  {
+    gender: "male",
+    id: "Hugo",
+    isLocal: true,
+    language: "en-US",
+    name: "Kitten Hugo (English)",
+    providerId: "audio-cpp",
+  },
+];
 
 /**
  * Kokoro 82M built-in voices across supported languages (English, Spanish, French,
@@ -170,10 +325,28 @@ export const KOKORO_VOICES: readonly VoiceProfile[] = [
   },
 ];
 
+export const getAudioCppVoicesForModel = (
+  modelId: AudioCppTtsModelId
+): readonly VoiceProfile[] => {
+  switch (modelId) {
+    case "piper-lessac-medium": {
+      return PIPER_VOICES;
+    }
+    case "kitten-tts-mini": {
+      return KITTEN_VOICES;
+    }
+    default: {
+      return KOKORO_VOICES;
+    }
+  }
+};
+
 export interface AudioCppProviderOptions {
   fetchImpl?: typeof fetch;
+  getAlignerModelId?: () => AudioCppAlignerModelId | undefined;
   getBinaryPath: () => string | undefined;
   getPort: () => number;
+  getTtsModelId?: () => AudioCppTtsModelId | undefined;
   modelManager: ModelManager;
 }
 
@@ -402,17 +575,75 @@ export class AudioCppProvider implements SyncedTTSProvider {
   private readonly modelManager: ModelManager;
   private readonly getPort: () => number;
   private readonly getBinaryPath: () => string | undefined;
+  private readonly getTtsModelId?: () => AudioCppTtsModelId | undefined;
+  private readonly getAlignerModelId?: () => AudioCppAlignerModelId | undefined;
   private readonly fetchImpl: typeof fetch;
   private serverProcess: ChildProcess | null = null;
   private startingPromise: Promise<void> | null = null;
   private lastStderrTail = "";
   private activeConfigSignature = "";
+  private activeTtsModelId: AudioCppTtsModelId = "kokoro-82m";
 
   constructor(options: AudioCppProviderOptions) {
     this.modelManager = options.modelManager;
     this.getPort = options.getPort;
     this.getBinaryPath = options.getBinaryPath;
+    this.getTtsModelId = options.getTtsModelId;
+    this.getAlignerModelId = options.getAlignerModelId;
     this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  private getPreferredTtsModelId(): AudioCppTtsModelId {
+    return this.getTtsModelId?.() ?? "kokoro-82m";
+  }
+
+  private getPreferredAlignerModelId(): AudioCppAlignerModelId {
+    return this.getAlignerModelId?.() ?? "mms-300m-aligner";
+  }
+
+  private async resolveInstalledTtsModel(): Promise<{
+    modelId: AudioCppTtsModelId;
+    modelPath: string;
+  } | null> {
+    const preferred = this.getPreferredTtsModelId();
+    const candidates: AudioCppTtsModelId[] = [
+      preferred,
+      ...AUDIO_CPP_TTS_ORDER.filter((id) => id !== preferred),
+    ];
+    const resolved = await Promise.all(
+      candidates.map(async (modelId) => ({
+        modelId,
+        modelPath: await this.modelManager.getModelPath(modelId),
+      }))
+    );
+    const matched = resolved.find((item) => item.modelPath !== null);
+    return matched?.modelPath
+      ? { modelId: matched.modelId, modelPath: matched.modelPath }
+      : null;
+  }
+
+  private async resolveInstalledAlignerModel(): Promise<{
+    modelId: Exclude<AudioCppAlignerModelId, "none">;
+    modelPath: string;
+  } | null> {
+    const preferred = this.getPreferredAlignerModelId();
+    if (preferred === "none") {
+      return null;
+    }
+    const candidates: Exclude<AudioCppAlignerModelId, "none">[] = [
+      preferred,
+      ...AUDIO_CPP_ALIGNER_ORDER.filter((id) => id !== preferred),
+    ];
+    const resolved = await Promise.all(
+      candidates.map(async (modelId) => ({
+        modelId,
+        modelPath: await this.modelManager.getModelPath(modelId),
+      }))
+    );
+    const matched = resolved.find((item) => item.modelPath !== null);
+    return matched?.modelPath
+      ? { modelId: matched.modelId, modelPath: matched.modelPath }
+      : null;
   }
 
   private getBaseUrl(): string {
@@ -441,8 +672,8 @@ export class AudioCppProvider implements SyncedTTSProvider {
     if (await this.isHealthy()) {
       return true;
     }
-    const kokoroPath = await this.modelManager.getModelPath("kokoro-82m");
-    if (!kokoroPath) {
+    const ttsModel = await this.resolveInstalledTtsModel();
+    if (!ttsModel) {
       return false;
     }
     const binaryPath = await this.modelManager.resolveAudioCppBinaryPath(
@@ -487,26 +718,36 @@ export class AudioCppProvider implements SyncedTTSProvider {
   }
 
   private async writeServerConfig(params: {
-    alignerPath: string | null;
-    kokoroPath: string;
+    aligner: {
+      modelId: Exclude<AudioCppAlignerModelId, "none">;
+      modelPath: string;
+    } | null;
     port: number;
+    tts: {
+      modelId: AudioCppTtsModelId;
+      modelPath: string;
+    };
   }): Promise<string> {
     const ttsDir = path.join(this.modelManager.getModelsRoot(), "tts");
     await mkdir(ttsDir, { recursive: true });
     const configPath = path.join(ttsDir, "audiocpp-server.config.json");
 
+    const ttsSpec = getTtsFamilySpec(params.tts.modelId);
+    const voices = getAudioCppVoicesForModel(params.tts.modelId);
     const voicePresets: Record<string, { voice_id: string }> = {};
-    for (const voice of KOKORO_VOICES) {
+    for (const voice of voices) {
       voicePresets[voice.id] = { voice_id: voice.id };
     }
 
-    const espeak = await discoverEspeakPaths();
     const sessionOptions: Record<string, string> = {};
-    if (espeak.libraryPath) {
-      sessionOptions.espeak_library_path = espeak.libraryPath;
-    }
-    if (espeak.dataPath) {
-      sessionOptions.espeak_data_path = espeak.dataPath;
+    if (ttsSpec.requiresEspeak) {
+      const espeak = await discoverEspeakPaths();
+      if (espeak.libraryPath) {
+        sessionOptions.espeak_library_path = espeak.libraryPath;
+      }
+      if (espeak.dataPath) {
+        sessionOptions.espeak_data_path = espeak.dataPath;
+      }
     }
 
     const models: Record<string, unknown>[] = [
@@ -514,27 +755,32 @@ export class AudioCppProvider implements SyncedTTSProvider {
         default_request_options: {
           speed: 1,
         },
-        default_voice_preset: {
-          voice_id: "af_heart",
-        },
-        family: "kokoro_tts",
-        id: KOKORO_MODEL_ID,
+        ...(ttsSpec.family === "piper_tts"
+          ? {}
+          : {
+              default_voice_preset: {
+                voice_id: ttsSpec.defaultVoice,
+              },
+              voice_presets: voicePresets,
+            }),
+        family: ttsSpec.family,
+        id: ttsSpec.serverModelId,
         mode: "offline",
-        path: params.kokoroPath,
+        path: params.tts.modelPath,
         ...(Object.keys(sessionOptions).length > 0
           ? { session_options: sessionOptions }
           : {}),
         task: "tts",
-        voice_presets: voicePresets,
       },
     ];
 
-    if (params.alignerPath) {
+    if (params.aligner) {
+      const alignerSpec = getAlignerFamilySpec(params.aligner.modelId);
       models.push({
-        family: "mms_forced_aligner",
-        id: ALIGNER_MODEL_ID,
+        family: alignerSpec.family,
+        id: alignerSpec.serverModelId,
         mode: "offline",
-        path: params.alignerPath,
+        path: params.aligner.modelPath,
         task: "align",
       });
     }
@@ -545,7 +791,7 @@ export class AudioCppProvider implements SyncedTTSProvider {
       device: 0,
       host: "127.0.0.1",
       lazy_load: true,
-      max_loaded_models: params.alignerPath ? 2 : 1,
+      max_loaded_models: params.aligner ? 2 : 1,
       models,
       port: params.port,
       threads,
@@ -558,10 +804,10 @@ export class AudioCppProvider implements SyncedTTSProvider {
   }
 
   private async startSidecarServer(signal?: AbortSignal): Promise<void> {
-    const kokoroPath = await this.modelManager.getModelPath("kokoro-82m");
-    if (!kokoroPath) {
+    const resolvedTts = await this.resolveInstalledTtsModel();
+    if (!resolvedTts) {
       throw new Error(
-        "Kokoro 82M GGUF is not installed (or needs re-download). Open Settings → Model Manager and download Kokoro 82M."
+        "No local audio.cpp TTS model is installed (or needs re-download). Open Settings → Model Registry and download a Speech (TTS) model such as Kokoro 82M."
       );
     }
 
@@ -572,33 +818,33 @@ export class AudioCppProvider implements SyncedTTSProvider {
       binaryPath = await this.modelManager.ensureAudioCppRuntime(
         undefined,
         signal,
-        "kokoro-82m"
+        resolvedTts.modelId
       );
     }
 
     if (!(await pathExists(binaryPath))) {
       throw new Error(
-        `audio.cpp server binary not found at "${binaryPath}". Re-download Kokoro 82M in Settings → Model Manager or set a valid audiocpp_server path.`
+        `audio.cpp server binary not found at "${binaryPath}". Re-download a local TTS model in Settings → Model Registry or set a valid audiocpp_server path.`
       );
     }
 
     const port = this.getPort() || DEFAULT_AUDIO_CPP_PORT;
-    const alignerPath =
-      await this.modelManager.getModelPath("mms-300m-aligner");
-    const signature = `${binaryPath}|${port}|${kokoroPath}|${alignerPath ?? ""}`;
+    const resolvedAligner = await this.resolveInstalledAlignerModel();
+    const signature = `${binaryPath}|${port}|${resolvedTts.modelId}:${resolvedTts.modelPath}|${resolvedAligner ? `${resolvedAligner.modelId}:${resolvedAligner.modelPath}` : ""}`;
 
     if (this.serverProcess && this.activeConfigSignature !== signature) {
       await this.shutdown();
     }
 
     const configPath = await this.writeServerConfig({
-      alignerPath,
-      kokoroPath,
+      aligner: resolvedAligner,
       port,
+      tts: resolvedTts,
     });
 
     this.lastStderrTail = "";
     this.activeConfigSignature = signature;
+    this.activeTtsModelId = resolvedTts.modelId;
 
     const child = spawn(binaryPath, ["--config", configPath], {
       cwd: path.dirname(binaryPath),
@@ -631,14 +877,16 @@ export class AudioCppProvider implements SyncedTTSProvider {
       throw new Error(
         detail
           ? `audio.cpp server failed to start: ${detail}`
-          : "audio.cpp server failed to start within 30s. Verify Kokoro 82M is installed in Settings → Model Manager."
+          : "audio.cpp server failed to start within 30s. Verify a local TTS model is installed in Settings → Model Registry."
       );
     }
   }
 
   listVoices(): Promise<VoiceProfile[]> {
+    const activeModel = this.getPreferredTtsModelId();
+    const voices = getAudioCppVoicesForModel(activeModel);
     return Promise.resolve(
-      KOKORO_VOICES.map((voice) => ({
+      voices.map((voice) => ({
         ...voice,
         providerId: this.id,
       }))
@@ -649,20 +897,29 @@ export class AudioCppProvider implements SyncedTTSProvider {
     await this.ensureServerRunning(input.signal);
 
     const baseUrl = this.getBaseUrl();
-    const voiceId = input.voiceId || "af_heart";
-    const language = kokoroLanguageForVoice(voiceId);
+    const activeTtsId = this.activeTtsModelId || this.getPreferredTtsModelId();
+    const ttsSpec = getTtsFamilySpec(activeTtsId);
+    const modelVoices = getAudioCppVoicesForModel(activeTtsId);
+    const voiceId = modelVoices.some((v) => v.id === input.voiceId)
+      ? input.voiceId
+      : ttsSpec.defaultVoice;
+
+    const requestBody: Record<string, unknown> = {
+      input: input.text,
+      model: ttsSpec.serverModelId,
+      response_format: "wav",
+      speed: input.speed,
+      voice: voiceId,
+    };
+
+    if (ttsSpec.family === "kokoro_tts") {
+      requestBody.options = {
+        language: kokoroLanguageForVoice(voiceId),
+      };
+    }
 
     const speechResponse = await this.fetchImpl(`${baseUrl}/v1/audio/speech`, {
-      body: JSON.stringify({
-        input: input.text,
-        model: KOKORO_MODEL_ID,
-        options: {
-          language,
-        },
-        response_format: "wav",
-        speed: input.speed,
-        voice: voiceId,
-      }),
+      body: JSON.stringify(requestBody),
       headers: {
         "Content-Type": "application/json",
       },
@@ -690,7 +947,7 @@ export class AudioCppProvider implements SyncedTTSProvider {
         ? wavInfo.durationMs
         : estimateAudioDurationMs(audioData, mimeType);
 
-    // Forced alignment via Meta MMS-300M (gracefully degrades to sentence-level on failure per SPEC §9)
+    // Forced alignment via active audio.cpp aligner (gracefully degrades to sentence-level on failure per SPEC §9)
     const alignedTimings = await this.tryForcedAlignment({
       audioData,
       baseUrl,
@@ -728,11 +985,12 @@ export class AudioCppProvider implements SyncedTTSProvider {
     signal: AbortSignal;
     speakableText: string;
   }): Promise<WordTiming[] | null> {
-    const alignerPath =
-      await this.modelManager.getModelPath("mms-300m-aligner");
-    if (!alignerPath) {
+    const resolvedAligner = await this.resolveInstalledAlignerModel();
+    if (!resolvedAligner) {
       return null;
     }
+
+    const alignerSpec = getAlignerFamilySpec(resolvedAligner.modelId);
 
     try {
       const formData = new FormData();
@@ -740,7 +998,7 @@ export class AudioCppProvider implements SyncedTTSProvider {
         type: params.mimeType,
       });
       formData.append("file", wavBlob, "sentence.wav");
-      formData.append("model", ALIGNER_MODEL_ID);
+      formData.append("model", alignerSpec.serverModelId);
       formData.append("text", params.speakableText);
 
       const alignResponse = await this.fetchImpl(

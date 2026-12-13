@@ -31,6 +31,7 @@ import type {
   EmbeddingProviderType,
   LlmProviderType,
   ModelProfileConfig,
+  RemoteProviderModel,
 } from "../../../shared/types/ai";
 import type { CanvasDisplayMode } from "../../../shared/types/canvas";
 import type {
@@ -571,6 +572,7 @@ interface AiAndKeysTabProps {
   settings: AppSettings;
   secretStatuses: SecretKeyStatus;
   discoveredModels: DiscoveredLocalModel[];
+  remoteProviderModels: RemoteProviderModel[];
   localModels: LocalModelInfo[];
   isDiscovering: boolean;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
@@ -583,6 +585,7 @@ const AiAndKeysTab = ({
   settings,
   secretStatuses,
   discoveredModels,
+  remoteProviderModels,
   localModels,
   isDiscovering,
   onUpdateSettings,
@@ -595,10 +598,11 @@ const AiAndKeysTab = ({
       buildLlmRoleOptions({
         activeProfile: settings.chatModel,
         discoveredLocalModels: discoveredModels,
+        remoteProviderModels,
         role: "chat",
         secretStatuses,
       }),
-    [discoveredModels, secretStatuses, settings.chatModel]
+    [discoveredModels, remoteProviderModels, secretStatuses, settings.chatModel]
   );
 
   const visionOptions = useMemo(
@@ -606,10 +610,16 @@ const AiAndKeysTab = ({
       buildLlmRoleOptions({
         activeProfile: settings.visionModel,
         discoveredLocalModels: discoveredModels,
+        remoteProviderModels,
         role: "vision",
         secretStatuses,
       }),
-    [discoveredModels, secretStatuses, settings.visionModel]
+    [
+      discoveredModels,
+      remoteProviderModels,
+      secretStatuses,
+      settings.visionModel,
+    ]
   );
 
   const embeddingOptions = useMemo(
@@ -618,9 +628,16 @@ const AiAndKeysTab = ({
         activeProfile: settings.embeddingModel,
         discoveredLocalModels: discoveredModels,
         localModels,
+        remoteProviderModels,
         secretStatuses,
       }),
-    [discoveredModels, localModels, secretStatuses, settings.embeddingModel]
+    [
+      discoveredModels,
+      localModels,
+      remoteProviderModels,
+      secretStatuses,
+      settings.embeddingModel,
+    ]
   );
   const applyDiscoveredModel = (
     model: DiscoveredLocalModel,
@@ -1412,6 +1429,14 @@ const handleOpenStorageDir = async (directory?: string) => {
   }
 };
 
+const handleCancelModelDownload = async (modelId: LocalModelId) => {
+  try {
+    await window.desktop.cancelLocalModelDownload(modelId);
+  } catch {
+    // Ignore if download already ended
+  }
+};
+
 export const SettingsDialog = () => {
   const open = useWorkspaceStore((s) => s.settingsOpen);
   const setOpen = useWorkspaceStore((s) => s.setSettingsOpen);
@@ -1424,6 +1449,10 @@ export const SettingsDialog = () => {
   );
   const setDiscoveredLocalModels = useWorkspaceStore(
     (s) => s.setDiscoveredLocalModels
+  );
+  const remoteProviderModels = useWorkspaceStore((s) => s.remoteProviderModels);
+  const setRemoteProviderModels = useWorkspaceStore(
+    (s) => s.setRemoteProviderModels
   );
 
   const voices = useTtsStore((s) => s.voices);
@@ -1447,20 +1476,22 @@ export const SettingsDialog = () => {
     }
     const hydrate = async () => {
       try {
-        const [statuses, models, storage] = await Promise.all([
+        const [statuses, models, storage, remoteModels] = await Promise.all([
           window.desktop.getSecretStatuses(),
           window.desktop.listLocalModels(),
           window.desktop.getModelStorageInfo(),
+          window.desktop.fetchProviderModels().catch(() => []),
         ]);
         setSecretStatuses(statuses);
         setLocalModels(models);
         setStorageInfo(storage);
+        setRemoteProviderModels(remoteModels);
       } catch {
         // Keep existing cached store values
       }
     };
     void hydrate();
-  }, [open, setSecretStatuses, setLocalModels]);
+  }, [open, setSecretStatuses, setLocalModels, setRemoteProviderModels]);
 
   const handleUpdateSettings = async (partial: Partial<AppSettings>) => {
     try {
@@ -1468,6 +1499,12 @@ export const SettingsDialog = () => {
       setSettings(updated);
       if (partial.tts) {
         setVoice(updated.tts.providerId, updated.tts.voiceId);
+        const refreshedVoices = await window.desktop
+          .listVoices()
+          .catch(() => null);
+        if (refreshedVoices) {
+          setVoices(refreshedVoices);
+        }
       }
     } catch (error) {
       const message =
@@ -1479,31 +1516,83 @@ export const SettingsDialog = () => {
   const handleDiscoverLocal = async () => {
     setIsDiscovering(true);
     try {
-      const models = await window.desktop.discoverLocalModels();
+      const [models, remoteModels] = await Promise.all([
+        window.desktop.discoverLocalModels(),
+        window.desktop.fetchProviderModels(true).catch(() => []),
+      ]);
       setDiscoveredLocalModels(models);
-      if (models.length === 0) {
-        toast.info("No running Ollama or LM Studio models found on localhost.");
+      setRemoteProviderModels(remoteModels);
+      if (models.length === 0 && remoteModels.length === 0) {
+        toast.info(
+          "No running Ollama/LM Studio or configured cloud models found."
+        );
       } else {
-        toast.success(`Discovered ${models.length} local model(s)`);
+        const parts: string[] = [];
+        if (models.length > 0) {
+          parts.push(`${models.length} local`);
+        }
+        if (remoteModels.length > 0) {
+          parts.push(`${remoteModels.length} cloud`);
+        }
+        toast.success(`Synced ${parts.join(" and ")} model(s)`);
       }
     } catch (error) {
       const message =
-        error instanceof Error
-          ? error.message
-          : "Failed to discover local models";
+        error instanceof Error ? error.message : "Failed to sync models";
       toast.error(message);
     } finally {
       setIsDiscovering(false);
     }
   };
 
+  const handleSyncAllModels = async () => {
+    setIsDiscovering(true);
+    setIsRefreshingModels(true);
+    try {
+      const [discovered, remoteModels, models, storage] = await Promise.all([
+        window.desktop.discoverLocalModels().catch(() => []),
+        window.desktop.fetchProviderModels(true).catch(() => []),
+        window.desktop.listLocalModels(),
+        window.desktop.getModelStorageInfo(),
+      ]);
+      setDiscoveredLocalModels(discovered);
+      setRemoteProviderModels(remoteModels);
+      setLocalModels(models);
+      setStorageInfo(storage);
+
+      const parts: string[] = [];
+      if (discovered.length > 0) {
+        parts.push(`${discovered.length} Ollama/LM Studio`);
+      }
+      if (remoteModels.length > 0) {
+        parts.push(`${remoteModels.length} cloud`);
+      }
+      toast.success(
+        parts.length > 0
+          ? `Synced ${parts.join(" · ")} models`
+          : "Model registry refreshed"
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Failed to sync models";
+      toast.error(message);
+    } finally {
+      setIsDiscovering(false);
+      setIsRefreshingModels(false);
+    }
+  };
+
   const handleSaveKey = async (provider: ProviderApiKeyId, value: string) => {
     try {
       await window.desktop.setSecretKey(provider, value);
-      const statuses = await window.desktop.getSecretStatuses();
+      const [statuses, refreshedVoices, remoteModels] = await Promise.all([
+        window.desktop.getSecretStatuses(),
+        window.desktop.listVoices(),
+        window.desktop.fetchProviderModels(true).catch(() => []),
+      ]);
       setSecretStatuses(statuses);
-      const refreshedVoices = await window.desktop.listVoices();
       setVoices(refreshedVoices);
+      setRemoteProviderModels(remoteModels);
       toast.success("API key saved securely in Keychain");
     } catch (error) {
       const message =
@@ -1515,8 +1604,12 @@ export const SettingsDialog = () => {
   const handleDeleteKey = async (provider: ProviderApiKeyId) => {
     try {
       await window.desktop.deleteSecretKey(provider);
-      const statuses = await window.desktop.getSecretStatuses();
+      const [statuses, remoteModels] = await Promise.all([
+        window.desktop.getSecretStatuses(),
+        window.desktop.fetchProviderModels(true).catch(() => []),
+      ]);
       setSecretStatuses(statuses);
+      setRemoteProviderModels(remoteModels);
       toast.success("API key removed from Keychain");
     } catch (error) {
       const message =
@@ -1574,6 +1667,10 @@ export const SettingsDialog = () => {
         error instanceof Error
           ? error.message
           : `Failed to download ${modelId}`;
+      if (message.toLowerCase().includes("cancel")) {
+        toast.info(`Cancelled download for ${modelId}`);
+        return;
+      }
       toast.error(message);
     }
   };
@@ -1684,6 +1781,7 @@ export const SettingsDialog = () => {
               onDiscoverLocal={handleDiscoverLocal}
               onSaveKey={handleSaveKey}
               onUpdateSettings={handleUpdateSettings}
+              remoteProviderModels={remoteProviderModels}
               secretStatuses={secretStatuses}
               settings={settings}
             />
@@ -1707,14 +1805,17 @@ export const SettingsDialog = () => {
               isDiscovering={isDiscovering}
               isRefreshing={isRefreshingModels}
               models={localModels}
+              onCancelDownload={handleCancelModelDownload}
               onChangeStorageDir={handleChangeStorageDir}
               onDelete={handleDeleteModel}
-              onDiscoverLocal={handleDiscoverLocal}
               onDownload={handleDownloadModel}
+              onNavigateToKeys={() => setActiveTab("ai")}
               onOpenStorageDir={handleOpenStorageDir}
               onRefresh={handleRefreshModels}
               onResetStorageDir={handleResetStorageDir}
+              onSyncModels={handleSyncAllModels}
               onUpdateSettings={handleUpdateSettings}
+              remoteProviderModels={remoteProviderModels}
               secretStatuses={secretStatuses}
               settings={settings}
               storageInfo={storageInfo}

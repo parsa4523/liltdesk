@@ -50,10 +50,14 @@ interface ModelCatalogEntry {
   description: string;
   downloadUrl: string;
   id: LocalModelId;
+  languages?: string;
   license: string;
   name: string;
+  quantization?: string;
+  recommended?: boolean;
   relativePath: string;
   requiresAudioCppRuntime?: boolean;
+  runtime: "audio.cpp" | "onnx";
   sha256?: string;
   sizeMb: number;
   validateFormat?: "gguf";
@@ -79,29 +83,105 @@ export const LOCAL_MODEL_CATALOG: readonly ModelCatalogEntry[] = [
   {
     category: "tts",
     description:
-      "Fast local neural TTS voice model for audio.cpp (Q8_0 GGUF, 54 built-in voices) supporting English, Spanish, French, Hindi, Italian, Portuguese, and Chinese.",
+      "Fast local neural TTS voice model with 54 built-in voices across English, Spanish, French, Hindi, Italian, Portuguese, and Chinese.",
     downloadUrl:
       "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf",
     id: "kokoro-82m",
+    languages: "7 languages · 54 voices",
     license: "Apache-2.0",
-    name: "Kokoro 82M (audio.cpp GGUF)",
+    name: "Kokoro 82M (Q8_0)",
+    quantization: "Q8_0 GGUF",
+    recommended: true,
     relativePath: path.join("tts", "kokoro-82m.gguf"),
     requiresAudioCppRuntime: true,
+    runtime: "audio.cpp",
     sizeMb: 181,
+    validateFormat: "gguf",
+  },
+  {
+    category: "tts",
+    description:
+      "Full BF16 precision Kokoro 82M checkpoint for maximum vocal clarity with the same 54 multilingual preset voices.",
+    downloadUrl:
+      "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Kokoro-82M-GGUF/kokoro-82m-bf16.gguf",
+    id: "kokoro-82m-bf16",
+    languages: "7 languages · 54 voices",
+    license: "Apache-2.0",
+    name: "Kokoro 82M (BF16)",
+    quantization: "BF16 GGUF",
+    relativePath: path.join("tts", "kokoro-82m-bf16.gguf"),
+    requiresAudioCppRuntime: true,
+    runtime: "audio.cpp",
+    sizeMb: 202,
+    validateFormat: "gguf",
+  },
+  {
+    category: "tts",
+    description:
+      "Ultra-lightweight single-speaker US English neural TTS optimized for minimal disk and CPU usage.",
+    downloadUrl:
+      "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Piper-TTS-GGUF/piper-en-us-lessac-medium-orig.gguf",
+    id: "piper-lessac-medium",
+    languages: "English (US) · 1 voice",
+    license: "MIT",
+    name: "Piper Lessac Medium",
+    quantization: "Native GGUF",
+    relativePath: path.join("tts", "piper-en-us-lessac-medium.gguf"),
+    requiresAudioCppRuntime: true,
+    runtime: "audio.cpp",
+    sizeMb: 60,
+    validateFormat: "gguf",
+  },
+  {
+    category: "tts",
+    description:
+      "Expressive English TTS model with 8 curated male and female voices and built-in text frontend (no eSpeak required).",
+    downloadUrl:
+      "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/KittenTTS-GGUF/kitten-tts-mini-0.8-orig.gguf",
+    id: "kitten-tts-mini",
+    languages: "English · 8 voices",
+    license: "Apache-2.0",
+    name: "KittenTTS Mini 0.8",
+    quantization: "Native GGUF",
+    relativePath: path.join("tts", "kitten-tts-mini-0.8.gguf"),
+    requiresAudioCppRuntime: true,
+    runtime: "audio.cpp",
+    sizeMb: 288,
     validateFormat: "gguf",
   },
   {
     category: "aligner",
     description:
-      "Forced audio-text aligner (20 ms frames) for exact offline word timings with audio.cpp. Non-commercial license (CC-BY-NC-4.0).",
+      "Fast CTC forced audio-text aligner (20 ms frames) for exact offline word highlight sync with audio.cpp.",
     downloadUrl:
       "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/MMS-Forced-Aligner-GGUF/mms-forced-aligner-f16.gguf",
     id: "mms-300m-aligner",
+    languages: "English & Dutch Latin",
     license: "CC-BY-NC-4.0 (Non-Commercial Only)",
-    name: "Meta MMS-300M Forced Aligner (GGUF)",
+    name: "Meta MMS-300M Forced Aligner",
+    quantization: "F16 GGUF",
     relativePath: path.join("tts", "mms-300m-aligner.gguf"),
     requiresAudioCppRuntime: true,
+    runtime: "audio.cpp",
     sizeMb: 602,
+    validateFormat: "gguf",
+  },
+  {
+    category: "aligner",
+    description:
+      "High-accuracy 0.6B multilingual forced aligner with permissive Apache-2.0 license for 11 languages.",
+    downloadUrl:
+      "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Qwen3-ForcedAligner-0.6B-GGUF/qwen3-forced-aligner-0.6b-q8_0.gguf",
+    id: "qwen3-forced-aligner",
+    languages: "11 languages",
+    license: "Apache-2.0",
+    name: "Qwen3 Forced Aligner 0.6B",
+    quantization: "Q8_0 GGUF",
+    recommended: true,
+    relativePath: path.join("tts", "qwen3-forced-aligner-0.6b-q8_0.gguf"),
+    requiresAudioCppRuntime: true,
+    runtime: "audio.cpp",
+    sizeMb: 1090,
     validateFormat: "gguf",
   },
   {
@@ -120,12 +200,15 @@ export const LOCAL_MODEL_CATALOG: readonly ModelCatalogEntry[] = [
       path.join("embeddings", "Xenova", "bge-small-en-v1.5")
     ),
     description:
-      "Lightweight 384-dim local English embedding model (Xenova/bge-small-en-v1.5) for offline hybrid RAG search.",
+      "Lightweight 384-dim English embedding model for fast, zero-setup offline hybrid RAG search.",
     downloadUrl:
       "https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/main/onnx/model_quantized.onnx",
     id: "bge-small-en-v1.5",
+    languages: "English · 384d",
     license: "MIT",
-    name: "BGE Small EN v1.5 (ONNX)",
+    name: "BGE Small EN v1.5",
+    quantization: "ONNX q8",
+    recommended: true,
     relativePath: path.join(
       "embeddings",
       "Xenova",
@@ -133,6 +216,7 @@ export const LOCAL_MODEL_CATALOG: readonly ModelCatalogEntry[] = [
       "onnx",
       "model_quantized.onnx"
     ),
+    runtime: "onnx",
     sizeMb: 33,
   },
   {
@@ -151,12 +235,14 @@ export const LOCAL_MODEL_CATALOG: readonly ModelCatalogEntry[] = [
       path.join("embeddings", "nomic-ai", "nomic-embed-text-v1.5")
     ),
     description:
-      "High-accuracy 768-dim local embedding model (nomic-ai/nomic-embed-text-v1.5) with long context window for academic papers.",
+      "High-accuracy 768-dim long-context embedding model ideal for dense academic papers and technical PDFs.",
     downloadUrl:
       "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/resolve/main/onnx/model_quantized.onnx",
     id: "nomic-embed-text-v1.5",
+    languages: "English · 768d",
     license: "Apache-2.0",
-    name: "Nomic Embed Text v1.5 (ONNX)",
+    name: "Nomic Embed Text v1.5",
+    quantization: "ONNX q8",
     relativePath: path.join(
       "embeddings",
       "nomic-ai",
@@ -164,17 +250,22 @@ export const LOCAL_MODEL_CATALOG: readonly ModelCatalogEntry[] = [
       "onnx",
       "model_quantized.onnx"
     ),
+    runtime: "onnx",
     sizeMb: 137,
   },
   {
     category: "layout",
     description:
-      "RT-DETR int8 ONNX layout model (Docling Heron) for multi-column PDF reading-order detection.",
+      "RT-DETR int8 layout detector (Docling Heron) for accurate multi-column PDF reading-order and figure segmentation.",
     downloadUrl: LAYOUT_MODEL_URL,
     id: "docling-layout-heron",
+    languages: "Document layout",
     license: "Apache-2.0",
-    name: "Docling Layout Heron (ONNX int8)",
+    name: "Docling Layout Heron",
+    quantization: "ONNX int8",
+    recommended: true,
     relativePath: path.join("layout", ".models", "layout_heron.onnx"),
+    runtime: "onnx",
     sha256: LAYOUT_MODEL_SHA256,
     sizeMb: 66,
   },
@@ -402,6 +493,7 @@ export class ModelManager {
   private readonly resourcesPath?: string;
   private readonly fetchImpl: typeof fetch;
   private runtimeInstallPromise: Promise<string> | null = null;
+  private readonly activeDownloads = new Map<LocalModelId, AbortController>();
 
   constructor(options: ModelManagerOptions) {
     this.defaultModelsRoot = path.join(options.userDataPath, "models");
@@ -630,9 +722,13 @@ export class ModelManager {
       id: entry.id,
       installed,
       invalidReason,
+      languages: entry.languages,
       license: entry.license,
       localPath,
       name: entry.name,
+      quantization: entry.quantization,
+      recommended: entry.recommended,
+      runtime: entry.runtime,
       sha256: entry.sha256,
       sizeBytesOnDisk,
       sizeMb: entry.sizeMb,
@@ -730,6 +826,16 @@ export class ModelManager {
     }
   }
 
+  cancelDownload(modelId: LocalModelId): boolean {
+    const controller = this.activeDownloads.get(modelId);
+    if (!controller) {
+      return false;
+    }
+    controller.abort();
+    this.activeDownloads.delete(modelId);
+    return true;
+  }
+
   async downloadModel(
     modelId: LocalModelId,
     onProgress?: (progress: ModelDownloadProgress) => void,
@@ -737,16 +843,31 @@ export class ModelManager {
   ): Promise<LocalModelInfo> {
     const entry = findCatalogEntry(modelId);
     const finalPath = this.resolveTargetPath(entry);
-
-    await mkdir(path.dirname(finalPath), { recursive: true });
     const tempPath = `${finalPath}.tmp.${randomUUID()}`;
+
+    const controller = new AbortController();
+    this.activeDownloads.set(modelId, controller);
+    const onExternalAbort = (): void => {
+      controller.abort();
+    };
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        signal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+    const effectiveSignal = controller.signal;
 
     const emit = (progress: ModelDownloadProgress): void => {
       onProgress?.(progress);
     };
 
     try {
-      const response = await this.fetchImpl(entry.downloadUrl, { signal });
+      await mkdir(path.dirname(finalPath), { recursive: true });
+      const response = await this.fetchImpl(entry.downloadUrl, {
+        signal: effectiveSignal,
+      });
       if (!response.ok || !response.body) {
         throw new Error(
           `Failed to download ${entry.name}: HTTP ${response.status} ${response.statusText}`
@@ -766,7 +887,7 @@ export class ModelManager {
         message: `Downloading ${entry.name}…`,
         modelId,
         percentRange: entry.requiresAudioCppRuntime ? [0, 88] : [0, 95],
-        signal,
+        signal: effectiveSignal,
         tempPath,
         totalBytes,
       });
@@ -792,11 +913,11 @@ export class ModelManager {
           status: "downloading",
           totalBytes: totalBytes || bytesDownloaded,
         });
-        await this.downloadCompanionFiles(entry, signal);
+        await this.downloadCompanionFiles(entry, effectiveSignal);
       }
 
       if (entry.requiresAudioCppRuntime) {
-        await this.ensureAudioCppRuntime(emit, signal, modelId);
+        await this.ensureAudioCppRuntime(emit, effectiveSignal, modelId);
       }
 
       emit({
@@ -811,7 +932,12 @@ export class ModelManager {
       return await this.inspectCatalogEntry(entry);
     } catch (error) {
       await safeRemove(tempPath);
-      return emitDownloadFailure(entry, error, emit, signal);
+      return emitDownloadFailure(entry, error, emit, effectiveSignal);
+    } finally {
+      signal?.removeEventListener("abort", onExternalAbort);
+      if (this.activeDownloads.get(modelId) === controller) {
+        this.activeDownloads.delete(modelId);
+      }
     }
   }
 

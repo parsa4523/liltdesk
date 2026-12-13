@@ -7,6 +7,7 @@ import type {
   DiscoveredLocalModel,
   RagIndexStatus,
   ReadingContextSnapshot,
+  RemoteProviderModel,
   SearchMode,
   SearchResultChunk,
 } from "./types/ai";
@@ -49,6 +50,7 @@ export const IPC_CHANNELS = {
   AGENT_BRIDGE_REPLY: "agent:bridge-reply",
   AI_CANCEL_STREAM: "ai:cancel-stream",
   AI_DISCOVER_LOCAL_MODELS: "ai:discover-local-models",
+  AI_FETCH_PROVIDER_MODELS: "ai:fetch-provider-models",
   AI_MESSAGES_LIST: "ai:messages-list",
   AI_RAG_INDEX: "ai:rag-index",
   AI_RAG_SET_DISABLED: "ai:rag-set-disabled",
@@ -86,6 +88,7 @@ export const IPC_CHANNELS = {
   EVT_TTS_LIVE_RANGE: "evt:tts-live-range",
   EVT_WINDOW_STATE: "evt:window-state",
   EXPORT_DOCUMENT: "export:document",
+  MODELS_CANCEL_DOWNLOAD: "models:cancel-download",
   MODELS_DELETE: "models:delete",
   MODELS_DOWNLOAD: "models:download",
   MODELS_GET_STORAGE_INFO: "models:get-storage-info",
@@ -313,6 +316,7 @@ export interface DesktopApi {
   clearTtsCache: (documentHash?: string) => Promise<void>;
   listLocalModels: () => Promise<LocalModelInfo[]>;
   downloadLocalModel: (modelId: LocalModelId) => Promise<LocalModelInfo>;
+  cancelLocalModelDownload: (modelId: LocalModelId) => Promise<boolean>;
   deleteLocalModel: (modelId: LocalModelId) => Promise<void>;
   getModelStorageInfo: () => Promise<ModelStorageInfo>;
   pickModelStorageDir: () => Promise<string | null>;
@@ -328,6 +332,9 @@ export interface DesktopApi {
 
   // AI & RAG
   discoverLocalModels: () => Promise<DiscoveredLocalModel[]>;
+  fetchProviderModels: (
+    forceRefresh?: boolean
+  ) => Promise<RemoteProviderModel[]>;
   getRagStatus: (documentHash: string) => Promise<RagIndexStatus>;
   indexDocumentForRag: (
     documentHash: string,

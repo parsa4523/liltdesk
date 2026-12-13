@@ -983,6 +983,7 @@ export const AiChatPanel = ({
   const discoveredLocalModels = useWorkspaceStore(
     (s) => s.discoveredLocalModels
   );
+  const remoteProviderModels = useWorkspaceStore((s) => s.remoteProviderModels);
   const { chatModel } = settings;
   const setAiPanelOpen = useWorkspaceStore((s) => s.setAiPanelOpen);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
@@ -1306,10 +1307,11 @@ export const AiChatPanel = ({
       buildLlmRoleOptions({
         activeProfile: chatModel,
         discoveredLocalModels,
+        remoteProviderModels,
         role: "chat",
         secretStatuses,
       }),
-    [chatModel, discoveredLocalModels, secretStatuses]
+    [chatModel, discoveredLocalModels, remoteProviderModels, secretStatuses]
   );
 
   const handleSelectComposerModel = useCallback(

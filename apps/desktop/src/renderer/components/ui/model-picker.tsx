@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Cpu,
   Eye,
+  KeyRound,
   Plus,
   Search,
   Sparkles,
@@ -27,7 +28,10 @@ import {
 import type { ModelCapabilityTag, RoleModelOption } from "@/lib/model-catalog";
 import { cn } from "@/lib/utils";
 
-type StatusFilter = "all" | "active" | "inactive";
+type StatusFilter = "all" | "ready" | "inactive";
+
+const isOptionInactive = (model: RoleModelOption): boolean =>
+  Boolean(model.disabled) || model.availability === "needs-key";
 
 export interface SearchableModelPickerProps {
   /** Allow selecting a typed custom model ID not in the list. */
@@ -76,7 +80,20 @@ const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 const getStatusBadgeMeta = (
   model: RoleModelOption
-): { badgeClass: string; dotClass: string; label: string } => {
+): {
+  badgeClass: string;
+  dotClass: string;
+  isKeyLocked?: boolean;
+  label: string;
+} => {
+  if (isOptionInactive(model)) {
+    return {
+      badgeClass: "bg-white/[0.05] text-zinc-500",
+      dotClass: "bg-zinc-600",
+      isKeyLocked: true,
+      label: "Needs API key",
+    };
+  }
   if (model.isActive) {
     return {
       badgeClass: "bg-positive/15 text-positive",
@@ -88,13 +105,13 @@ const getStatusBadgeMeta = (
     return {
       badgeClass: "bg-white/[0.07] text-zinc-400",
       dotClass: "bg-zinc-500",
-      label: "Inactive",
+      label: model.availabilityLabel,
     };
   }
   return {
     badgeClass: "bg-warm/12 text-warm",
     dotClass: "bg-warm",
-    label: `Inactive · ${model.availabilityLabel}`,
+    label: model.availabilityLabel,
   };
 };
 
@@ -201,6 +218,55 @@ interface ModelOptionRowProps {
   onHover: (id: string) => void;
 }
 
+const getRowNameClass = (inactive: boolean, isActive: boolean): string => {
+  if (inactive) {
+    return "text-zinc-400";
+  }
+  if (isActive) {
+    return "font-semibold text-white";
+  }
+  return "text-zinc-200";
+};
+
+const getStatusSearchText = (inactive: boolean, isActive: boolean): string => {
+  if (inactive) {
+    return "inactive needs api key";
+  }
+  if (isActive) {
+    return "active ready";
+  }
+  return "ready";
+};
+
+const TriggerFieldStatusPill = ({
+  selected,
+}: {
+  selected: RoleModelOption;
+}) => {
+  if (isOptionInactive(selected)) {
+    return (
+      <span className="bg-warm/15 text-warm inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium">
+        <KeyRound aria-hidden="true" className="size-2.5" />
+        Needs key
+      </span>
+    );
+  }
+  if (selected.availability === "not-installed") {
+    return (
+      <span className="bg-warm/15 text-warm inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium">
+        <span className="bg-warm size-1.5 rounded-full" />
+        {selected.availabilityLabel}
+      </span>
+    );
+  }
+  return (
+    <span className="bg-positive/15 text-positive inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium">
+      <span className="bg-positive size-1.5 rounded-full" />
+      Active
+    </span>
+  );
+};
+
 const ModelOptionRow = ({
   isHighlighted,
   listId,
@@ -209,37 +275,55 @@ const ModelOptionRow = ({
   onHover,
 }: ModelOptionRowProps) => {
   const statusMeta = getStatusBadgeMeta(model);
+  const inactive = isOptionInactive(model);
+
   return (
     <div
       aria-current={model.isActive || undefined}
-      aria-selected={isHighlighted}
+      aria-disabled={inactive || undefined}
+      aria-selected={isHighlighted && !inactive}
       className={cn(
-        "relative flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition-colors",
-        isHighlighted ? "bg-white/[0.09]" : "hover:bg-white/[0.05]"
+        "relative flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition-colors",
+        inactive
+          ? "cursor-not-allowed opacity-45"
+          : cn(
+              "cursor-pointer",
+              isHighlighted ? "bg-white/[0.09]" : "hover:bg-white/[0.05]"
+            )
       )}
+      data-model-disabled={inactive ? "true" : "false"}
       data-model-key={model.id}
       data-model-status={model.isActive ? "active" : "inactive"}
       id={`${listId}-${model.id}`}
-      onClick={() => onChoose(model)}
+      onClick={() => {
+        if (!inactive) {
+          onChoose(model);
+        }
+      }}
       onPointerDown={(event) => event.preventDefault()}
       onPointerMove={() => {
-        if (!isHighlighted) {
+        if (!inactive && !isHighlighted) {
           onHover(model.id);
         }
       }}
       role="option"
+      title={
+        inactive
+          ? `Add a ${model.provider} API key in Settings → AI & Keys to enable this model`
+          : undefined
+      }
     >
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span
             className={cn(
               "truncate text-xs",
-              model.isActive ? "font-semibold text-white" : "text-zinc-200"
+              getRowNameClass(inactive, model.isActive)
             )}
           >
             {model.name}
           </span>
-          {model.isActive ? (
+          {model.isActive && !inactive ? (
             <Check
               aria-hidden="true"
               className="text-positive size-3 shrink-0"
@@ -269,7 +353,13 @@ const ModelOptionRow = ({
             statusMeta.badgeClass
           )}
         >
-          <span className={cn("size-1.5 rounded-full", statusMeta.dotClass)} />
+          {statusMeta.isKeyLocked ? (
+            <KeyRound aria-hidden="true" className="size-2.5" />
+          ) : (
+            <span
+              className={cn("size-1.5 rounded-full", statusMeta.dotClass)}
+            />
+          )}
           {statusMeta.label}
         </span>
       </div>
@@ -335,10 +425,7 @@ const PickerTrigger = ({
         {selected?.name ?? placeholder}
       </span>
       {variant === "field" && selected ? (
-        <span className="bg-positive/15 text-positive inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium">
-          <span className="bg-positive size-1.5 rounded-full" />
-          Active
-        </span>
+        <TriggerFieldStatusPill selected={selected} />
       ) : null}
       {variant === "pill" && selected ? (
         <span
@@ -365,16 +452,17 @@ const matchesModelQuery = (
   query: string,
   statusFilter: StatusFilter
 ): boolean => {
-  if (statusFilter === "active" && !opt.isActive) {
+  const inactive = isOptionInactive(opt);
+  if (statusFilter === "ready" && inactive) {
     return false;
   }
-  if (statusFilter === "inactive" && opt.isActive) {
+  if (statusFilter === "inactive" && !inactive) {
     return false;
   }
   if (!query) {
     return true;
   }
-  const statusWord = opt.isActive ? "active" : "inactive";
+  const statusWord = getStatusSearchText(inactive, opt.isActive);
   return (
     opt.name.toLowerCase().includes(query) ||
     opt.modelId.toLowerCase().includes(query) ||
@@ -387,26 +475,26 @@ const matchesModelQuery = (
 };
 
 interface PickerStatusTabsProps {
-  activeCount: number;
   filteredCount: number;
   inactiveCount: number;
   onChangeFilter: (next: StatusFilter) => void;
+  readyCount: number;
   statusFilter: StatusFilter;
   totalCount: number;
 }
 
 const PickerStatusTabs = ({
-  activeCount,
   filteredCount,
   inactiveCount,
   onChangeFilter,
+  readyCount,
   statusFilter,
   totalCount,
 }: PickerStatusTabsProps) => {
   const tabs = [
     { count: totalCount, id: "all" as const, label: "All" },
-    { count: activeCount, id: "active" as const, label: "Active" },
-    { count: inactiveCount, id: "inactive" as const, label: "Inactive" },
+    { count: readyCount, id: "ready" as const, label: "Available" },
+    { count: inactiveCount, id: "inactive" as const, label: "Needs Key" },
   ];
   return (
     <div
@@ -700,8 +788,8 @@ export const SearchableModelPicker = ({
     [options, value]
   );
 
-  const activeCount = useMemo(
-    () => options.filter((opt) => opt.isActive).length,
+  const readyCount = useMemo(
+    () => options.filter((opt) => !isOptionInactive(opt)).length,
     [options]
   );
 
@@ -720,15 +808,20 @@ export const SearchableModelPicker = ({
     [groupedProviders]
   );
 
+  const selectableOptions = useMemo(
+    () => flatOptions.filter((opt) => !isOptionInactive(opt)),
+    [flatOptions]
+  );
+
   const activeIndex = useMemo(() => {
-    if (flatOptions.length === 0) {
+    if (selectableOptions.length === 0) {
       return -1;
     }
-    const idx = flatOptions.findIndex((o) => o.id === highlightedId);
+    const idx = selectableOptions.findIndex((o) => o.id === highlightedId);
     return Math.max(idx, 0);
-  }, [flatOptions, highlightedId]);
+  }, [selectableOptions, highlightedId]);
 
-  const activeOption = flatOptions[activeIndex];
+  const activeOption = selectableOptions[activeIndex];
 
   const trimmedQuery = query.trim();
   const canUseCustom =
@@ -749,6 +842,9 @@ export const SearchableModelPicker = ({
   };
 
   const handleChoose = (opt: RoleModelOption): void => {
+    if (isOptionInactive(opt)) {
+      return;
+    }
     onSelect(opt);
     closePanel(true);
   };
@@ -798,13 +894,13 @@ export const SearchableModelPicker = ({
   }, [activeOption, keyboard, open, reduce]);
 
   const moveHighlight = (nextIndex: number): void => {
-    if (flatOptions.length === 0) {
+    if (selectableOptions.length === 0) {
       return;
     }
     const wrapped =
-      ((nextIndex % flatOptions.length) + flatOptions.length) %
-      flatOptions.length;
-    const item = flatOptions[wrapped];
+      ((nextIndex % selectableOptions.length) + selectableOptions.length) %
+      selectableOptions.length;
+    const item = selectableOptions[wrapped];
     if (item) {
       setHighlightedId(item.id);
     }
@@ -890,10 +986,10 @@ export const SearchableModelPicker = ({
               />
 
               <PickerStatusTabs
-                activeCount={activeCount}
                 filteredCount={filtered.length}
-                inactiveCount={options.length - activeCount}
+                inactiveCount={options.length - readyCount}
                 onChangeFilter={setStatusFilter}
+                readyCount={readyCount}
                 statusFilter={statusFilter}
                 totalCount={options.length}
               />

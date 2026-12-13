@@ -19,6 +19,7 @@ import { EmbeddingService } from "./main/ai/embeddings";
 import {
   createLanguageModel,
   discoverLocalModels,
+  fetchRemoteProviderModels,
 } from "./main/ai/model-factory";
 import { RagIndexManager } from "./main/ai/rag-index";
 import { exportDocumentBundle } from "./main/export/exporter";
@@ -42,6 +43,7 @@ import {
 import type {
   EmbeddingProviderType,
   LlmProviderType,
+  RemoteProviderModel,
   SearchMode,
 } from "./shared/types/ai";
 import type {
@@ -721,23 +723,45 @@ const main = async (): Promise<void> => {
       db.setDocumentSkipRules(payload.documentHash, payload.rules)
   );
 
+  // In-memory cache for dynamically fetched cloud provider model catalogs
+  const REMOTE_MODELS_CACHE_TTL_MS = 10 * 60 * 1000;
+  let cachedRemoteModels: {
+    fetchedAt: number;
+    models: RemoteProviderModel[];
+  } | null = null;
+
   // Settings & Secrets
   ipcMain.handle(IPC_CHANNELS.SETTINGS_GET, () => settingsStore.get());
   ipcMain.handle(
     IPC_CHANNELS.SETTINGS_UPDATE,
-    (_event, partial: Partial<AppSettings>) => settingsStore.update(partial)
+    async (_event, partial: Partial<AppSettings>) => {
+      const prev = settingsStore.get();
+      const updated = settingsStore.update(partial);
+      if (
+        prev.tts.audioCppTtsModelId !== updated.tts.audioCppTtsModelId ||
+        prev.tts.audioCppAlignerModelId !==
+          updated.tts.audioCppAlignerModelId ||
+        prev.tts.audioCppPort !== updated.tts.audioCppPort ||
+        prev.tts.audioCppBinaryPath !== updated.tts.audioCppBinaryPath
+      ) {
+        await ttsService.restartAudioCpp();
+      }
+      return updated;
+    }
   );
   ipcMain.handle(IPC_CHANNELS.SECRETS_STATUS, () => keychain.getStatuses());
   ipcMain.handle(
     IPC_CHANNELS.SECRETS_SET,
     (_event, payload: { provider: ProviderApiKeyId; value: string }) => {
       keychain.setKey(payload.provider, payload.value);
+      cachedRemoteModels = null;
     }
   );
   ipcMain.handle(
     IPC_CHANNELS.SECRETS_DELETE,
     (_event, payload: { provider: ProviderApiKeyId }) => {
       keychain.deleteKey(payload.provider);
+      cachedRemoteModels = null;
     }
   );
 
@@ -796,6 +820,12 @@ const main = async (): Promise<void> => {
       ttsService.downloadModel(payload.modelId, (progress) => {
         sendToWindow(mainWindow, IPC_CHANNELS.EVT_MODEL_DOWNLOAD, progress);
       })
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.MODELS_CANCEL_DOWNLOAD,
+    (_event, payload: { modelId: LocalModelId }) =>
+      ttsService.cancelModelDownload(payload.modelId)
   );
 
   ipcMain.handle(
@@ -890,6 +920,31 @@ const main = async (): Promise<void> => {
   // AI & RAG
   ipcMain.handle(IPC_CHANNELS.AI_DISCOVER_LOCAL_MODELS, () =>
     discoverLocalModels()
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.AI_FETCH_PROVIDER_MODELS,
+    async (_event, payload?: { forceRefresh?: boolean }) => {
+      const now = Date.now();
+      if (
+        !payload?.forceRefresh &&
+        cachedRemoteModels &&
+        now - cachedRemoteModels.fetchedAt < REMOTE_MODELS_CACHE_TTL_MS
+      ) {
+        return cachedRemoteModels.models;
+      }
+
+      const models = await fetchRemoteProviderModels({
+        apiKeys: {
+          anthropic: keychain.getKey("anthropic"),
+          google: keychain.getKey("google"),
+          openai: keychain.getKey("openai"),
+          openrouter: keychain.getKey("openrouter"),
+        },
+      });
+      cachedRemoteModels = { fetchedAt: now, models };
+      return models;
+    }
   );
 
   ipcMain.handle(

@@ -104,9 +104,20 @@ export interface TtsPlaybackState {
   error: string | null;
 }
 
-export type LocalModelId =
+export type AudioCppTtsModelId =
   | "kokoro-82m"
+  | "kokoro-82m-bf16"
+  | "piper-lessac-medium"
+  | "kitten-tts-mini";
+
+export type AudioCppAlignerModelId =
   | "mms-300m-aligner"
+  | "qwen3-forced-aligner"
+  | "none";
+
+export type LocalModelId =
+  | AudioCppTtsModelId
+  | Exclude<AudioCppAlignerModelId, "none">
   | "bge-small-en-v1.5"
   | "nomic-embed-text-v1.5"
   | "docling-layout-heron";
@@ -127,6 +138,10 @@ export interface LocalModelInfo {
   sha256?: string;
   downloadUrl: string;
   requiresConversion?: boolean;
+  quantization?: string;
+  runtime?: "audio.cpp" | "onnx";
+  languages?: string;
+  recommended?: boolean;
 }
 
 export interface ModelStorageSubdirInfo {

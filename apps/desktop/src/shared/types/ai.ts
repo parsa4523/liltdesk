@@ -204,3 +204,20 @@ export interface DiscoveredLocalModel {
   baseUrl: string;
   isEmbedding: boolean;
 }
+
+export type CloudLlmProviderType =
+  | "anthropic"
+  | "openai"
+  | "google"
+  | "openrouter";
+
+export interface RemoteProviderModel {
+  provider: CloudLlmProviderType;
+  modelId: string;
+  name: string;
+  contextLength?: number;
+  supportsVision?: boolean;
+  isEmbedding?: boolean;
+  dimensions?: number;
+  capabilities?: ("vision" | "tools" | "reasoning")[];
+}

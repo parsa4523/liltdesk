@@ -420,14 +420,17 @@ export const App = () => {
 
     const bootstrapLocalModelsAndChats = async () => {
       try {
-        const [discovered, recentChats] = await Promise.all([
+        const [discovered, remoteModels, recentChats] = await Promise.all([
           window.desktop.discoverLocalModels().catch(() => []),
+          window.desktop.fetchProviderModels().catch(() => []),
           window.desktop.listRecentChatThreads(30).catch(() => []),
         ]);
         if (!active) {
           return;
         }
-        useWorkspaceStore.getState().setDiscoveredLocalModels(discovered);
+        const workspace = useWorkspaceStore.getState();
+        workspace.setDiscoveredLocalModels(discovered);
+        workspace.setRemoteProviderModels(remoteModels);
         useChatStore.getState().setRecentThreads(recentChats);
       } catch {
         // Non-blocking background discovery

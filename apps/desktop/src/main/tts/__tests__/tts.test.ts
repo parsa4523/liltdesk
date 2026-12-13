@@ -482,7 +482,11 @@ describe("AudioCppProvider graceful degradation & ModelManager", () => {
     const models = await modelManager.listModels();
     expect(models.map((m) => m.id)).toEqual([
       "kokoro-82m",
+      "kokoro-82m-bf16",
+      "piper-lessac-medium",
+      "kitten-tts-mini",
       "mms-300m-aligner",
+      "qwen3-forced-aligner",
       "bge-small-en-v1.5",
       "nomic-embed-text-v1.5",
       "docling-layout-heron",
@@ -615,6 +619,49 @@ describe("AudioCppProvider graceful degradation & ModelManager", () => {
     expect(await manager.getModelPath("kokoro-82m")).toBe(
       path.join(customModelsDir, "tts", "kokoro-82m.gguf")
     );
+  });
+
+  test("cancels an active local model download via cancelDownload()", async () => {
+    const userDataPath = await makeTempDir("model-cancel-");
+    const deferred = Promise.withResolvers<Response>();
+    const fetchStarted = Promise.withResolvers<null>();
+    let receivedSignal: AbortSignal | undefined;
+
+    const mockFetch: typeof fetch = ((_input, init) => {
+      receivedSignal = init?.signal ?? undefined;
+      receivedSignal?.addEventListener(
+        "abort",
+        () => {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          deferred.reject(err);
+        },
+        { once: true }
+      );
+      fetchStarted.resolve(null);
+      return deferred.promise;
+    }) as typeof fetch;
+
+    const manager = new ModelManager({
+      fetchImpl: mockFetch,
+      userDataPath,
+    });
+
+    const statuses: string[] = [];
+    const downloadPromise = manager.downloadModel(
+      "piper-lessac-medium",
+      (progress) => {
+        statuses.push(progress.status);
+      }
+    );
+
+    await fetchStarted.promise;
+
+    expect(manager.cancelDownload("piper-lessac-medium")).toBe(true);
+    expect(receivedSignal?.aborted).toBe(true);
+    await expect(downloadPromise).rejects.toThrow("Download cancelled");
+    expect(statuses).toContain("cancelled");
+    expect(manager.cancelDownload("piper-lessac-medium")).toBe(false);
   });
 });
 

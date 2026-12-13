@@ -1,6 +1,12 @@
 import type { EmbeddingProfileConfig, ModelProfileConfig } from "./ai";
 import type { CanvasDisplayMode } from "./canvas";
-import type { PronunciationEntry, SkipRules, TtsProviderId } from "./tts";
+import type {
+  AudioCppAlignerModelId,
+  AudioCppTtsModelId,
+  PronunciationEntry,
+  SkipRules,
+  TtsProviderId,
+} from "./tts";
 
 export type ProviderApiKeyId =
   | "openai"
@@ -27,6 +33,8 @@ export interface AppSettings {
     openAiCompatibleModel: string;
     audioCppPort: number;
     audioCppBinaryPath?: string;
+    audioCppTtsModelId?: AudioCppTtsModelId;
+    audioCppAlignerModelId?: AudioCppAlignerModelId;
     diskCacheLimitMb: number;
     defaultSkipRules: SkipRules;
     pronunciationDictionary: PronunciationEntry[];
@@ -91,7 +99,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: "dark",
   tts: {
     askAndResumeEnabled: true,
+    audioCppAlignerModelId: "mms-300m-aligner",
     audioCppPort: 8172,
+    audioCppTtsModelId: "kokoro-82m",
     defaultSkipRules: DEFAULT_SKIP_RULES,
     diskCacheLimitMb: 1024,
     openAiCompatibleBaseUrl: "http://127.0.0.1:8880/v1",
