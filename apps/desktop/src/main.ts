@@ -12,6 +12,10 @@ import {
   refineDocumentWithDocling,
   resetDoclingPipeline,
 } from "./core/ingestion/pdf-ingestor";
+import {
+  renormalizeSentencesForSpeech,
+  SPEECH_NORMALIZATION_VERSION,
+} from "./core/ingestion/text-normalizer";
 import { AgentUiBridge } from "./main/ai/agent-bridge";
 import type { AgentUiBridgeReply } from "./main/ai/agent-bridge";
 import { AgentService } from "./main/ai/agent-service";
@@ -514,6 +518,27 @@ const main = async (): Promise<void> => {
     let backgroundRefinementTask: (() => Promise<void>) | null = null;
 
     if (parsed) {
+      const storedNormVersion = db.getDocMeta<number>(
+        documentHash,
+        "speechNormalizationVersion"
+      );
+      let { sentences: cachedSentences } = parsed;
+      if (
+        storedNormVersion === null ||
+        storedNormVersion < SPEECH_NORMALIZATION_VERSION
+      ) {
+        cachedSentences = renormalizeSentencesForSpeech(
+          parsed.sentences,
+          settings.tts.pronunciationDictionary
+        );
+        db.updateSentenceSpeechData(
+          documentHash,
+          cachedSentences,
+          SPEECH_NORMALIZATION_VERSION
+        );
+        ttsCoordinator.invalidateDocument(documentHash);
+      }
+
       parsed = {
         ...parsed,
         metadata: {
@@ -521,6 +546,7 @@ const main = async (): Promise<void> => {
           filePath,
           lastOpenedAt: Date.now(),
         },
+        sentences: cachedSentences,
       };
     } else {
       const fastResult = await ingestPdfFast({

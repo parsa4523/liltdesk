@@ -13,7 +13,11 @@ import type {
   TtsProviderId,
   WordTiming,
 } from "../../shared/types/tts";
-import { buildTtsChunks, resolveChunkWordRange } from "./tts-chunker";
+import {
+  buildTtsChunks,
+  getProviderChunkOptions,
+  resolveChunkWordRange,
+} from "./tts-chunker";
 import type { TtsChunk } from "./tts-chunker";
 
 export { getEffectiveSpeechText, shouldSkipSentence } from "./tts-chunker";
@@ -264,7 +268,11 @@ export class SyncedTtsEngine {
   }
 
   private rebuildChunks(): void {
-    this.chunks = buildTtsChunks(this.sentences, this.skipRules);
+    this.chunks = buildTtsChunks(
+      this.sentences,
+      this.skipRules,
+      getProviderChunkOptions(this.state.providerId)
+    );
     this.chunkIndexBySentenceId.clear();
 
     for (let i = 0; i < this.chunks.length; i += 1) {
@@ -386,16 +394,22 @@ export class SyncedTtsEngine {
   }
 
   setVoice(providerId: TtsProviderId, voiceId: string): void {
-    if (
-      providerId === this.state.providerId &&
-      voiceId === this.state.voiceId
-    ) {
+    const providerChanged = providerId !== this.state.providerId;
+    if (!providerChanged && voiceId === this.state.voiceId) {
       return;
     }
     this.lookaheadQueue.concurrency =
       PROVIDER_QUEUE_CONFIG[providerId].concurrency;
     this.clearPrefetchCache();
     this.emitState({ providerId, voiceId });
+    if (providerChanged && this.sentences.length > 0) {
+      this.rebuildChunks();
+      if (this.state.activeSentenceId) {
+        this.currentChunkIndex = this.resolveTargetChunkIndex(
+          this.state.activeSentenceId
+        );
+      }
+    }
     if (this.state.isPlaying && this.state.activeSentenceId) {
       void this.playFromSentence(this.state.activeSentenceId);
     }

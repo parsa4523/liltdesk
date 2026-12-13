@@ -1,8 +1,11 @@
 import type {
   NormalizedTextResult,
+  SentenceSpan,
   SpokenWordMapping,
 } from "../../shared/types/document";
 import type { PronunciationEntry, WordTiming } from "../../shared/types/tts";
+
+export const SPEECH_NORMALIZATION_VERSION = 2;
 
 interface CleanTextWithMap {
   origEnd: number[];
@@ -245,9 +248,10 @@ const UNIT_EXPANSIONS: Record<string, string> = {
 };
 
 const ACADEMIC_ABBREVIATIONS: { pattern: RegExp; replacement: string }[] = [
+  { pattern: /\bet\s+al\.(?=\s*$)/giu, replacement: "et al." },
   { pattern: /\bet\s+al\./giu, replacement: "et al" },
-  { pattern: /\be\.g\.,?/giu, replacement: "for example" },
-  { pattern: /\bi\.e\.,?/giu, replacement: "that is" },
+  { pattern: /\be\.g\./giu, replacement: "for example" },
+  { pattern: /\bi\.e\./giu, replacement: "that is" },
   { pattern: /\bFigs\./gu, replacement: "Figures" },
   { pattern: /\bFig\./gu, replacement: "Figure" },
   { pattern: /\bEqs\./gu, replacement: "Equations" },
@@ -261,6 +265,7 @@ const ACADEMIC_ABBREVIATIONS: { pattern: RegExp; replacement: string }[] = [
   { pattern: /\bApp\./gu, replacement: "Appendix" },
   { pattern: /\bvs\./giu, replacement: "versus" },
   { pattern: /\bcf\./giu, replacement: "compare" },
+  { pattern: /\betc\.(?=\s*$)/giu, replacement: "et cetera." },
   { pattern: /\betc\./giu, replacement: "et cetera" },
   { pattern: /\bDr\./gu, replacement: "Doctor" },
   { pattern: /\bProf\./gu, replacement: "Professor" },
@@ -303,8 +308,12 @@ const SYMBOL_REGEX = new RegExp(
     .join("")}]`,
   "gu"
 );
-const SPOKEN_WORD_RE = /[A-Za-z]+(?:'[A-Za-z]+)*/gu;
-const COMPARE_CLEAN_RE = /[^a-z0-9]/gu;
+const SPOKEN_TOKEN_RE = /\p{L}+(?:'\p{L}+)*|[.,!?;:…]+/gu;
+const LETTER_OR_DIGIT_RE = /[\p{L}\p{N}]/u;
+const DOT_OR_COLON_ONLY_RE = /^[.:]+$/u;
+const TRAILING_PROSODIC_PUNCT_RE = /(?:\.\.\.|[?!]{2}|[.,!?;:…])$/u;
+const SPACED_DASH_RE = /(?<=\s)-(?=\s)/gu;
+const COMPARE_CLEAN_RE = /[^\p{L}\p{N}]/gu;
 const DIGITS_ONLY_RE = /^\d+$/u;
 const SIGNED_INT_RE = /^[+-]?\d+$/u;
 const COMMA_RE = /,/gu;
@@ -624,53 +633,120 @@ const resolveOrigSpan = (
 const normalizeSpokenWordForCompare = (word: string): string =>
   word.toLowerCase().replaceAll(COMPARE_CLEAN_RE, "");
 
+const PROSODIC_PUNCT_PRECEDENCE: Record<string, number> = {
+  "!": 4,
+  ",": 1,
+  ".": 3,
+  "...": 4,
+  ":": 2,
+  ";": 2,
+  "?": 5,
+  "?!": 6,
+  "…": 4,
+};
+
+const normalizeProsodicPunctuation = (run: string): string => {
+  if (run.includes("…") || run.includes("...")) {
+    return "...";
+  }
+  if (run.includes("?") && run.includes("!")) {
+    return "?!";
+  }
+  let best = "";
+  let bestScore = 0;
+  for (const ch of run) {
+    const score = PROSODIC_PUNCT_PRECEDENCE[ch] ?? 0;
+    if (score > bestScore) {
+      best = ch;
+      bestScore = score;
+    }
+  }
+  return best;
+};
+
+const isWordInternalPunctuation = (
+  pieceText: string,
+  matchIndex: number,
+  matchText: string
+): boolean => {
+  if (!DOT_OR_COLON_ONLY_RE.test(matchText)) {
+    return false;
+  }
+  const nextChar = pieceText[matchIndex + matchText.length];
+  return Boolean(nextChar && LETTER_OR_DIGIT_RE.test(nextChar));
+};
+
+type OutputToken =
+  | {
+      kind: "word";
+      sourceEnd: number;
+      sourceStart: number;
+      word: string;
+    }
+  | {
+      kind: "punct";
+      value: string;
+    };
+
 const buildFinalOutput = (
   pieces: TextPiece[],
   cleanMap: CleanTextWithMap,
   rawText: string
 ): NormalizedTextResult => {
-  const spokenTokens: {
-    sourceEnd: number;
-    sourceStart: number;
-    word: string;
-  }[] = [];
+  const tokens: OutputToken[] = [];
 
   for (const piece of pieces) {
-    const re = new RegExp(SPOKEN_WORD_RE.source, "gu");
-    if (piece.locked) {
-      const span = resolveOrigSpan(
-        cleanMap,
-        piece.cleanStart,
-        piece.cleanEnd,
-        rawText.length
-      );
-      for (
-        let match = re.exec(piece.text);
-        match !== null;
-        match = re.exec(piece.text)
-      ) {
-        spokenTokens.push({
-          sourceEnd: span.sourceEnd,
-          sourceStart: span.sourceStart,
-          word: match[0],
-        });
+    const re = new RegExp(SPOKEN_TOKEN_RE.source, "gu");
+    const lockedSpan = piece.locked
+      ? resolveOrigSpan(
+          cleanMap,
+          piece.cleanStart,
+          piece.cleanEnd,
+          rawText.length
+        )
+      : null;
+
+    for (
+      let match = re.exec(piece.text);
+      match !== null;
+      match = re.exec(piece.text)
+    ) {
+      const [matched] = match;
+      const isWord = LETTER_OR_DIGIT_RE.test(matched[0] ?? "");
+
+      if (!isWord) {
+        if (
+          !piece.locked &&
+          isWordInternalPunctuation(piece.text, match.index, matched)
+        ) {
+          continue;
+        }
+        const normalizedPunct = normalizeProsodicPunctuation(matched);
+        if (normalizedPunct) {
+          tokens.push({ kind: "punct", value: normalizedPunct });
+        }
+        continue;
       }
-    } else {
-      for (
-        let match = re.exec(piece.text);
-        match !== null;
-        match = re.exec(piece.text)
-      ) {
+
+      if (lockedSpan) {
+        tokens.push({
+          kind: "word",
+          sourceEnd: lockedSpan.sourceEnd,
+          sourceStart: lockedSpan.sourceStart,
+          word: matched,
+        });
+      } else {
         const span = resolveOrigSpan(
           cleanMap,
           piece.cleanStart + match.index,
-          piece.cleanStart + match.index + match[0].length,
+          piece.cleanStart + match.index + matched.length,
           rawText.length
         );
-        spokenTokens.push({
+        tokens.push({
+          kind: "word",
           sourceEnd: span.sourceEnd,
           sourceStart: span.sourceStart,
-          word: match[0],
+          word: matched,
         });
       }
     }
@@ -678,8 +754,27 @@ const buildFinalOutput = (
 
   let speakableText = "";
   const wordMap: SpokenWordMapping[] = [];
+  let spokenIndex = 0;
 
-  for (const [spokenIndex, token] of spokenTokens.entries()) {
+  for (const token of tokens) {
+    if (token.kind === "punct") {
+      if (speakableText.length === 0) {
+        continue;
+      }
+      const existingMatch = TRAILING_PROSODIC_PUNCT_RE.exec(speakableText);
+      if (existingMatch) {
+        const [prevPunct] = existingMatch;
+        const prevScore = PROSODIC_PUNCT_PRECEDENCE[prevPunct] ?? 0;
+        const nextScore = PROSODIC_PUNCT_PRECEDENCE[token.value] ?? 0;
+        if (nextScore > prevScore) {
+          speakableText = `${speakableText.slice(0, -prevPunct.length)}${token.value}`;
+        }
+      } else {
+        speakableText += token.value;
+      }
+      continue;
+    }
+
     if (speakableText.length > 0) {
       speakableText += " ";
     }
@@ -695,6 +790,7 @@ const buildFinalOutput = (
       spokenStartChar,
       spokenWord: token.word,
     });
+    spokenIndex += 1;
   }
 
   return {
@@ -852,6 +948,10 @@ const applyNumberAndUnitPasses = (initialPieces: TextPiece[]): TextPiece[] => {
     return { text: ` ${spoken} ` };
   });
 
+  pieces = applyRegexPass(pieces, SPACED_DASH_RE, () => ({
+    text: ", ",
+  }));
+
   return pieces;
 };
 
@@ -958,3 +1058,34 @@ export const mapAlignedTimingsToSource = (
 
   return mapped;
 };
+
+/**
+ * Re-runs speech normalization over cached `SentenceSpan[]` (for example when
+ * upgrading previously ingested documents to preserve prosodic punctuation)
+ * while preserving `sourceWordIndex` bindings to each sentence's `words`.
+ */
+export const renormalizeSentencesForSpeech = (
+  sentences: readonly SentenceSpan[],
+  dictionary: PronunciationEntry[] = []
+): SentenceSpan[] =>
+  sentences.map((sentence) => {
+    const normalized = normalizeForSpeech(sentence.rawText, dictionary);
+    const words = sentence.words ?? [];
+    if (words.length > 0) {
+      for (const mapping of normalized.wordMap) {
+        const idx = words.findIndex(
+          (w) =>
+            w.endChar > mapping.sourceStartChar &&
+            w.startChar < mapping.sourceEndChar
+        );
+        if (idx !== -1) {
+          mapping.sourceWordIndex = idx;
+        }
+      }
+    }
+    return {
+      ...sentence,
+      speakableText: normalized.speakableText,
+      wordMap: normalized.wordMap,
+    };
+  });

@@ -133,7 +133,7 @@ const NON_SPACE_RE = /\S+/gu;
 const MCID_DIGITS_RE = /(?<digits>\d+)$/u;
 
 const PROTECTED_ABBREV_END_RE =
-  /(?:^|[\s(])(?:et\s+al|e\.g|i\.e|fig|figs|eq|eqs|sec|secs|tab|tabs|ref|refs|app|ch|vol|no|vs|cf|etc|dr|prof|mr|mrs|ms|st|jr|sr|inc|ltd|approx|ca|pp|p|al|[A-Z])\.$/iu;
+  /(?:^|[\s(])(?:et\s+al|e\.g|i\.e|fig|figs|eq|eqs|eqn|eqns|sec|secs|sect|tab|tabs|ref|refs|app|ch|vol|no|vs|cf|etc|alg|thm|def|prop|lem|cor|ex|dr|prof|mr|mrs|ms|st|jr|sr|inc|ltd|approx|ca|pp|p|al|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|[A-Z])\.$/iu;
 
 const SENTENCE_SEGMENTER = new Intl.Segmenter("en", {
   granularity: "sentence",

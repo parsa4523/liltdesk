@@ -284,6 +284,37 @@ describe("Local Storage Suite", () => {
     expect(skipRules.skipHeadersFooters).toBe(true);
   });
 
+  it("tracks speech normalization version and updates cached sentence speech data in place", () => {
+    const docHash = "doc_speech_norm_upgrade";
+    const parsedDoc = buildLargeParsedDocument(docHash, 5);
+    dbManager.saveParsedDocument(parsedDoc);
+
+    expect(
+      dbManager.getDocMeta<number>(docHash, "speechNormalizationVersion")
+    ).toBeGreaterThanOrEqual(2);
+
+    const loaded = dbManager.loadParsedDocument(docHash);
+    const firstSentence = loaded?.sentences[0];
+    expect(firstSentence).toBeDefined();
+    if (!firstSentence) {
+      return;
+    }
+
+    dbManager.updateSentenceSpeechData(
+      docHash,
+      [{ ...firstSentence, speakableText: "Refreshed, punctuated text." }],
+      3
+    );
+
+    const reloaded = dbManager.loadParsedDocument(docHash);
+    expect(reloaded?.sentences[0]?.speakableText).toBe(
+      "Refreshed, punctuated text."
+    );
+    expect(
+      dbManager.getDocMeta<number>(docHash, "speechNormalizationVersion")
+    ).toBe(3);
+  });
+
   it("supports annotations and chat threads/messages CRUD", () => {
     const docHash = "doc_notes_chat";
     dbManager.saveParsedDocument(buildLargeParsedDocument(docHash, 10));

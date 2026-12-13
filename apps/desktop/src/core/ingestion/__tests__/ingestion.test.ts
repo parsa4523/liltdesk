@@ -15,6 +15,7 @@ import { detectNeedsOcr, reanalyzeWithOcrPage } from "../pdf-ingestor";
 import {
   mapAlignedTimingsToSource,
   normalizeForSpeech,
+  renormalizeSentencesForSpeech,
 } from "../text-normalizer";
 
 const frag = (
@@ -106,8 +107,58 @@ describe("text-normalizer", () => {
       dictionary
     );
     expect(result.speakableText).toBe(
-      "We combine R L H F with rope embeddings"
+      "We combine R L H F with rope embeddings."
     );
+  });
+
+  it("preserves prosodic punctuation and Unicode words while keeping wordMap offsets strictly on words", () => {
+    const raw =
+      "In practice, however, Schrödinger's naïve method — unlike audio.cpp or Node.js — converges fast; e.g., within 3.5 ms! Really?!";
+    const result = normalizeForSpeech(raw);
+
+    expect(result.speakableText).toBe(
+      "In practice, however, Schrödinger's naïve method, unlike audio cpp or Node js, converges fast; for example, within three point five milliseconds! Really?!"
+    );
+
+    for (const mapping of result.wordMap) {
+      expect(
+        result.speakableText.slice(
+          mapping.spokenStartChar,
+          mapping.spokenEndChar
+        )
+      ).toBe(mapping.spokenWord);
+    }
+
+    const renormalized = renormalizeSentencesForSpeech([
+      {
+        blockId: "b_0",
+        blockType: "body",
+        id: "s_0",
+        orderIndex: 0,
+        pageNumber: 1,
+        rawText: "Hello, world.",
+        rects: [{ h: 0.02, w: 0.4, x: 0.1, y: 0.1 }],
+        speakableText: "Hello world",
+        wordMap: [],
+        words: [
+          {
+            endChar: 6,
+            rect: { h: 0.02, w: 0.2, x: 0.1, y: 0.1 },
+            startChar: 0,
+            text: "Hello,",
+          },
+          {
+            endChar: 13,
+            rect: { h: 0.02, w: 0.2, x: 0.3, y: 0.1 },
+            startChar: 7,
+            text: "world.",
+          },
+        ],
+      },
+    ]);
+    expect(renormalized[0]?.speakableText).toBe("Hello, world.");
+    expect(renormalized[0]?.wordMap[0]?.sourceWordIndex).toBe(0);
+    expect(renormalized[0]?.wordMap[1]?.sourceWordIndex).toBe(1);
   });
 
   it("maps forced-aligned spoken words accurately back to original rawText character offsets", () => {

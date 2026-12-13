@@ -540,6 +540,97 @@ describe("AudioCppProvider graceful degradation & ModelManager", () => {
     expect(result.wordTimings).toBeUndefined();
   });
 
+  test("sends punctuated text to Kokoro speech synthesis and stripped text to forced alignment while mapping offsets cleanly", async () => {
+    const userDataPath = await makeTempDir("audio-cpp-punct-align-");
+    const modelManager = new ModelManager({ userDataPath });
+    const ttsDir = path.join(userDataPath, "models", "tts");
+    await import("node:fs/promises").then((fsMod) =>
+      fsMod.mkdir(ttsDir, { recursive: true })
+    );
+    await writeFile(
+      path.join(ttsDir, "mms-300m-aligner.gguf"),
+      Buffer.from("GGUF\u0003\u0000\u0000\u0000", "binary")
+    );
+
+    const wavBytes = encodePcmToWav(new Uint8Array(4800), {
+      bitsPerSample: 16,
+      channels: 1,
+      sampleRate: 24_000,
+    });
+
+    let capturedSpeechInput = "";
+    let capturedAlignerText = "";
+
+    const mockFetch: typeof fetch = ((input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/health")) {
+        return Promise.resolve(new Response("ok", { status: 200 }));
+      }
+      if (url.endsWith("/v1/audio/speech")) {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+          input?: string;
+        };
+        capturedSpeechInput = parsed.input ?? "";
+        return Promise.resolve(
+          new Response(wavBytes as Uint8Array<ArrayBuffer>, {
+            headers: { "content-type": "audio/wav" },
+            status: 200,
+          })
+        );
+      }
+      if (url.endsWith("/v1/audio/alignments")) {
+        const form = init?.body as FormData | undefined;
+        capturedAlignerText = String(form?.get("text") ?? "");
+        return Promise.resolve(
+          Response.json(
+            {
+              words: [
+                { end_ms: 200, start_ms: 0, word: "Hello" },
+                { end_ms: 450, start_ms: 210, word: "world" },
+                { end_ms: 700, start_ms: 460, word: "today" },
+              ],
+            },
+            { status: 200 }
+          )
+        );
+      }
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    }) as typeof fetch;
+
+    const provider = new AudioCppProvider({
+      fetchImpl: mockFetch,
+      getAlignerModelId: () => "mms-300m-aligner",
+      getBinaryPath: () => "",
+      getPort: () => 8172,
+      modelManager,
+    });
+
+    const punctuatedText = "Hello, world; today!";
+    const result = await provider.synthesize({
+      signal: new AbortController().signal,
+      speed: 1,
+      text: punctuatedText,
+      voiceId: "af_heart",
+    });
+
+    expect(capturedSpeechInput).toBe(punctuatedText);
+    expect(capturedAlignerText).toBe("Hello world today");
+    expect(result.timestampSupport).toBe("aligned");
+    expect(result.wordTimings).toHaveLength(3);
+    expect(
+      punctuatedText.slice(
+        result.wordTimings?.[1]?.startChar ?? 0,
+        result.wordTimings?.[1]?.endChar ?? 0
+      )
+    ).toBe("world");
+    expect(
+      punctuatedText.slice(
+        result.wordTimings?.[2]?.startChar ?? 0,
+        result.wordTimings?.[2]?.endChar ?? 0
+      )
+    ).toBe("today");
+  });
+
   test("verifies SHA-256 file checksums accurately", async () => {
     const userDataPath = await makeTempDir("model-checksum-");
     const manager = new ModelManager({ userDataPath });

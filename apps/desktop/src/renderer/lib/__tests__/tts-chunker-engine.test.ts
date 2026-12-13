@@ -14,6 +14,7 @@ import type {
 } from "../../../shared/types/tts";
 import {
   buildTtsChunks,
+  getProviderChunkOptions,
   MAX_TTS_CHUNK_CHARS,
   resolveChunkWordRange,
 } from "../tts-chunker";
@@ -340,6 +341,197 @@ describe("TtsChunker", () => {
     expect(chunks[1]?.speakableText.length).toBeLessThanOrEqual(
       MAX_TTS_CHUNK_CHARS
     );
+  });
+
+  test("uses balanced midpoint splitting and never merges a split tail into the next sentence", () => {
+    const clauseA =
+      "When evaluating local neural speech synthesizers across long academic paragraphs,";
+    const clauseB =
+      "preserving commas and choosing balanced split points keeps related phrases intact,";
+    const clauseC = "rather than slicing a tiny tail at the end.";
+    const longSentence = `${clauseA} ${clauseB} ${clauseC}`;
+    expect(longSentence.length).toBeGreaterThan(180);
+    expect(longSentence.length).toBeLessThan(260);
+
+    const nextShort = makeSentence({
+      blockId: "b_1",
+      id: "s_next",
+      rawText: "Short follow-up.",
+    });
+
+    const chunks = buildTtsChunks(
+      [
+        makeSentence({
+          blockId: "b_1",
+          id: "s_long",
+          rawText: longSentence,
+          speakableText: longSentence,
+        }),
+        nextShort,
+      ],
+      DEFAULT_SKIP_RULES,
+      { maxChunkChars: 175 }
+    );
+
+    expect(chunks).toHaveLength(3);
+    // Midpoint comma split puts clauseA in part-0 and clauseB+clauseC in part-1 (balanced)
+    expect(chunks[0]?.speakableText).toBe(clauseA);
+    expect(chunks[1]?.speakableText).toBe(`${clauseB} ${clauseC}`);
+    // Split tail is NEVER merged with s_next even when same blockId and next is short
+    expect(chunks[2]?.sentenceIds).toEqual(["s_next"]);
+  });
+
+  test("splits punctuation-free long sentences before clause conjunctions and avoids stranding function words", () => {
+    const text =
+      "We train the local speech synthesis model on four million clean English sentences and evaluate every quantized checkpoint across long technical documents";
+    const chunks = buildTtsChunks(
+      [makeSentence({ id: "s_conj", rawText: text, speakableText: text })],
+      DEFAULT_SKIP_RULES,
+      { maxChunkChars: 110 }
+    );
+
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]?.speakableText).toBe(
+      "We train the local speech synthesis model on four million clean English sentences"
+    );
+    expect(chunks[1]?.speakableText).toBe(
+      "and evaluate every quantized checkpoint across long technical documents"
+    );
+  });
+
+  test("respects paragraph blockId and blockType boundaries while stitching incomplete cross-block and cross-page continuations", () => {
+    const sentences = [
+      // Two distinct paragraphs ending with complete short sentences -> must NOT merge
+      makeSentence({
+        blockId: "b_p1_0",
+        blockType: "body",
+        id: "s_para1_end",
+        pageNumber: 1,
+        rawText: "First paragraph ends.",
+      }),
+      makeSentence({
+        blockId: "b_p1_1",
+        blockType: "body",
+        id: "s_para2_start",
+        pageNumber: 1,
+        rawText: "Second paragraph starts.",
+      }),
+      // Body sentence followed by a caption -> must NOT merge
+      makeSentence({
+        blockId: "b_p1_1",
+        blockType: "caption",
+        id: "s_caption",
+        pageNumber: 1,
+        rawText: "Figure 1.",
+      }),
+      // Incomplete sentence wrapping from page 1 to page 2 -> MUST stitch
+      makeSentence({
+        blockId: "b_p1_2",
+        blockType: "body",
+        id: "s_wrap_1",
+        pageNumber: 1,
+        rawText:
+          "The transformer encoder computes attention scores across every token in the",
+      }),
+      makeSentence({
+        blockId: "b_p2_0",
+        blockType: "body",
+        id: "s_wrap_2",
+        pageNumber: 2,
+        rawText: "context window without recurrence.",
+      }),
+      // Heading-like body block without period before an uppercase sentence -> must NOT merge
+      makeSentence({
+        blockId: "b_p2_1",
+        blockType: "body",
+        id: "s_label",
+        pageNumber: 2,
+        rawText: "Experimental Setup",
+      }),
+      makeSentence({
+        blockId: "b_p2_2",
+        blockType: "body",
+        id: "s_setup_body",
+        pageNumber: 2,
+        rawText: "All models were trained on eight accelerators.",
+      }),
+    ];
+
+    const chunks = buildTtsChunks(
+      sentences,
+      DEFAULT_SKIP_RULES,
+      getProviderChunkOptions("audio-cpp")
+    );
+
+    expect(chunks.map((c) => c.sentenceIds)).toEqual([
+      ["s_para1_end"],
+      ["s_para2_start"],
+      ["s_caption"],
+      ["s_wrap_1", "s_wrap_2"],
+      ["s_label"],
+      ["s_setup_body"],
+    ]);
+
+    // Cross-page stitched chunk resolves page 2 words back to pageNumber 2 & s_wrap_2
+    const wrappedChunk = chunks.at(3);
+    expect(wrappedChunk).toBeDefined();
+    if (wrappedChunk) {
+      const targetWord = "recurrence.";
+      const rawIdx = wrappedChunk.rawText.indexOf(targetWord);
+      const resolved = resolveChunkWordRange(
+        wrappedChunk,
+        { endChar: rawIdx + targetWord.length, startChar: rawIdx },
+        "raw"
+      );
+      expect(resolved?.sentenceId).toBe("s_wrap_2");
+      expect(resolved?.pageNumber).toBe(2);
+    }
+  });
+
+  test("rebuilds chunks with provider-appropriate size limits when switching providers", () => {
+    const audioMock = installMockAudioContext();
+    cleanupFns.push(audioMock.restore);
+
+    const transport: TtsEngineTransport = {
+      speakLiveTts: () => Promise.resolve(),
+      stopLiveTts: () => Promise.resolve(),
+      synthesizeSpeech: () =>
+        Promise.resolve({
+          audioData: new Uint8Array([1, 2, 3, 4]),
+          durationMs: 500,
+          mimeType: "audio/wav",
+          timestampSupport: "none",
+        }),
+    };
+
+    // 450-char single sentence: splits into 2 chunks for audio-cpp (380 cap), stays 1 chunk for openai (600 cap)
+    const longAcademicSentence =
+      "Although recurrent neural networks and convolutional sequence models historically dominated machine translation benchmarks, self-attention architectures replaced sequential recurrence with parallel dot-product attention layers, dramatically improving training throughput across long documents, stabilizing gradient propagation over deep stacks, and enabling much stronger long-range contextual representations across diverse natural language processing tasks.";
+    expect(longAcademicSentence.length).toBeGreaterThan(390);
+    expect(longAcademicSentence.length).toBeLessThan(580);
+
+    const engine = new SyncedTtsEngine({
+      initialProviderId: "audio-cpp",
+      transport,
+    });
+    cleanupFns.push(() => engine.dispose());
+
+    engine.loadSentences(
+      "doc-provider-cap",
+      [
+        makeSentence({
+          id: "s_1",
+          rawText: longAcademicSentence,
+          speakableText: longAcademicSentence,
+        }),
+      ],
+      DEFAULT_SKIP_RULES
+    );
+
+    expect(engine.getChunks().length).toBe(2);
+
+    engine.setVoice("openai", "alloy");
+    expect(engine.getChunks().length).toBe(1);
   });
 });
 

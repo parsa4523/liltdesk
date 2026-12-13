@@ -502,6 +502,19 @@ const collectRawAlignmentWords = (
   return combined;
 };
 
+const ALIGNER_PUNCT_RE = /[.,!?;:…—–()[\]{}"«»“”]+/gu;
+const ALIGNER_MULTI_SPACE_RE = /\s+/gu;
+
+/**
+ * Strips prosodic punctuation from text sent to CTC/forced aligners (such as
+ * MMS 300M) while leaving `params.speakableText` intact for offset mapping.
+ */
+const stripPunctuationForAligner = (text: string): string =>
+  text
+    .replaceAll(ALIGNER_PUNCT_RE, " ")
+    .replaceAll(ALIGNER_MULTI_SPACE_RE, " ")
+    .trim();
+
 const resolveWordTimingRange = (
   item: RawAlignmentWord,
   sampleRate: number
@@ -993,13 +1006,17 @@ export class AudioCppProvider implements SyncedTTSProvider {
     const alignerSpec = getAlignerFamilySpec(resolvedAligner.modelId);
 
     try {
+      const alignerText =
+        stripPunctuationForAligner(params.speakableText) ||
+        params.speakableText;
+
       const formData = new FormData();
       const wavBlob = new Blob([params.audioData as Uint8Array<ArrayBuffer>], {
         type: params.mimeType,
       });
       formData.append("file", wavBlob, "sentence.wav");
       formData.append("model", alignerSpec.serverModelId);
-      formData.append("text", params.speakableText);
+      formData.append("text", alignerText);
 
       const alignResponse = await this.fetchImpl(
         `${params.baseUrl}/v1/audio/alignments`,

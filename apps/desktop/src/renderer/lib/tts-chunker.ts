@@ -3,17 +3,115 @@ import type {
   SentenceSpan,
   SpokenWordMapping,
 } from "../../shared/types/document";
-import type { SkipRules } from "../../shared/types/tts";
+import type { SkipRules, TtsProviderId } from "../../shared/types/tts";
 
 export const MAX_TTS_CHUNK_CHARS = 300;
 export const MIN_MERGE_SENTENCE_CHARS = 40;
 
+export const PROVIDER_CHUNK_OPTIONS: Record<
+  TtsProviderId,
+  Required<BuildTtsChunksOptions>
+> = {
+  // Kokoro 82M has a ~510-phoneme hard cap (~380-450 English chars depending on numbers/acronyms)
+  "audio-cpp": { maxChunkChars: 380, minMergeChars: 40 },
+  cartesia: { maxChunkChars: 600, minMergeChars: 40 },
+  "edge-tts": { maxChunkChars: 600, minMergeChars: 40 },
+  elevenlabs: { maxChunkChars: 600, minMergeChars: 40 },
+  "macos-native": { maxChunkChars: 500, minMergeChars: 40 },
+  openai: { maxChunkChars: 600, minMergeChars: 40 },
+  "openai-compatible": { maxChunkChars: 450, minMergeChars: 40 },
+};
+
+export const getProviderChunkOptions = (
+  providerId: TtsProviderId
+): Required<BuildTtsChunksOptions> => PROVIDER_CHUNK_OPTIONS[providerId];
+
 const EQUATION_NUMBER_RE = /\(\s*(?<num>\d+(?:\.\d+)?)\s*\)\s*$/u;
 const EQUATION_PREFIX_RE = /(?:eq(?:uation)?\.?\s*)(?<num>\d+(?:\.\d+)?)/iu;
 const WHITESPACE_RE = /\s/u;
-const SENTENCE_END_PUNCT_RE = /[.!?]/u;
+const SENTENCE_END_PUNCT_RE = /[.!?…]/u;
 const STRONG_CLAUSE_PUNCT_RE = /[;:—–]/u;
 const DASH_PUNCT_RE = /[—–]/u;
+const TERMINAL_PUNCT_END_RE = /[.!?…:]["')\]»”’]*$/u;
+const CLAUSE_PUNCT_END_RE = /[,;—–-]\s*$/u;
+const CONTINUATION_START_RE = /^[\p{Ll},;)\]]/u;
+const CONTINUATION_END_WORD_RE =
+  /\b(?:the|a|an|of|in|on|at|to|for|with|by|from|as|and|or|but|that|which|who|where|when|while|into|over|under|between|through|during|without|within|than|its|their|our|his|her|this|these|those)$/iu;
+const CLAUSE_CONJUNCTIONS = new Set([
+  "although",
+  "and",
+  "because",
+  "but",
+  "furthermore",
+  "however",
+  "instead",
+  "moreover",
+  "nor",
+  "or",
+  "otherwise",
+  "since",
+  "so",
+  "that",
+  "therefore",
+  "though",
+  "unless",
+  "until",
+  "when",
+  "where",
+  "whereas",
+  "which",
+  "while",
+  "yet",
+]);
+const AVOID_TRAILING_FUNCTION_WORDS = new Set([
+  "a",
+  "an",
+  "are",
+  "as",
+  "at",
+  "be",
+  "been",
+  "by",
+  "can",
+  "could",
+  "for",
+  "from",
+  "had",
+  "has",
+  "have",
+  "her",
+  "his",
+  "in",
+  "into",
+  "is",
+  "its",
+  "may",
+  "no",
+  "not",
+  "of",
+  "on",
+  "onto",
+  "our",
+  "per",
+  "should",
+  "than",
+  "that",
+  "the",
+  "their",
+  "these",
+  "this",
+  "those",
+  "to",
+  "upon",
+  "via",
+  "was",
+  "were",
+  "will",
+  "with",
+  "would",
+]);
+const WORD_TAIL_STRIP_RE = /[^\p{L}']+$/gu;
+const WORD_HEAD_STRIP_RE = /^[^\p{L}']+/gu;
 
 const NON_MERGEABLE_BLOCK_TYPES = new Set<BlockType>([
   "code",
@@ -158,17 +256,57 @@ const snapOutOfWordToken = (
   return pos;
 };
 
-const findLastMatchingBoundary = (
+const findClosestMatchingBoundary = (
   minIndex: number,
   maxIndex: number,
+  targetPos: number,
   predicate: (index: number) => boolean
 ): number => {
-  for (let i = maxIndex; i >= minIndex; i -= 1) {
-    if (predicate(i)) {
-      return i;
+  let best = -1;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = minIndex; i <= maxIndex; i += 1) {
+    if (!predicate(i)) {
+      continue;
+    }
+    const dist = Math.abs(i - targetPos);
+    if (dist < bestDist) {
+      best = i;
+      bestDist = dist;
     }
   }
-  return -1;
+  return best;
+};
+
+const extractWordAfterSpace = (text: string, spacePos: number): string => {
+  let cursor = spacePos;
+  while (cursor < text.length && WHITESPACE_RE.test(text[cursor] ?? "")) {
+    cursor += 1;
+  }
+  let end = cursor;
+  while (end < text.length && !WHITESPACE_RE.test(text[end] ?? "")) {
+    end += 1;
+  }
+  return text
+    .slice(cursor, end)
+    .replaceAll(WORD_HEAD_STRIP_RE, "")
+    .replaceAll(WORD_TAIL_STRIP_RE, "")
+    .toLowerCase();
+};
+
+const extractWordBeforeSpace = (text: string, spacePos: number): string => {
+  let end = spacePos;
+  while (end > 0 && WHITESPACE_RE.test(text[end - 1] ?? "")) {
+    end -= 1;
+  }
+  let start = end;
+  while (start > 0 && !WHITESPACE_RE.test(text[start - 1] ?? "")) {
+    start -= 1;
+  }
+  return text
+    .slice(start, end)
+    .replaceAll(WORD_HEAD_STRIP_RE, "")
+    .replaceAll(WORD_TAIL_STRIP_RE, "")
+    .toLowerCase();
 };
 
 const findNextWhitespace = (text: string, fromIndex: number): number => {
@@ -187,21 +325,32 @@ const findSplitPosition = (
   blockType: BlockType,
   wordMap: readonly SpokenWordMapping[]
 ): number => {
+  const remaining = text.length - start;
   const windowEnd = Math.min(text.length, start + maxChunkChars);
-  const minPreferred = start + Math.max(1, Math.floor(maxChunkChars * 0.25));
+  const partsCount = Math.max(2, Math.ceil(remaining / maxChunkChars));
+  const targetLen = Math.round(remaining / partsCount);
+  const targetPos = start + targetLen;
+  const minForParts =
+    start + Math.max(1, remaining - (partsCount - 1) * maxChunkChars);
+  const balancedMin = Math.max(
+    minForParts,
+    start + Math.max(1, Math.floor(targetLen * 0.5))
+  );
+  const balancedMax = Math.min(windowEnd, start + Math.ceil(targetLen * 1.5));
 
   const isFollowedByWhitespace = (posAfter: number): boolean =>
     posAfter >= text.length || WHITESPACE_RE.test(text[posAfter] ?? "");
 
-  const findInRange = (rangeMin: number): number => {
-    if (rangeMin > windowEnd) {
+  const findPunctInRange = (rangeMin: number, rangeMax: number): number => {
+    if (rangeMin > rangeMax) {
       return -1;
     }
 
     if (blockType === "code" || blockType === "math") {
-      const nlSplit = findLastMatchingBoundary(
+      const nlSplit = findClosestMatchingBoundary(
         rangeMin,
-        windowEnd,
+        rangeMax,
+        targetPos,
         (pos) => text[pos - 1] === "\n"
       );
       if (nlSplit !== -1) {
@@ -209,9 +358,10 @@ const findSplitPosition = (
       }
     }
 
-    const sentenceSplit = findLastMatchingBoundary(
+    const sentenceSplit = findClosestMatchingBoundary(
       rangeMin,
-      windowEnd,
+      rangeMax,
+      targetPos,
       (pos) =>
         SENTENCE_END_PUNCT_RE.test(text[pos - 1] ?? "") &&
         isFollowedByWhitespace(pos)
@@ -220,9 +370,10 @@ const findSplitPosition = (
       return sentenceSplit;
     }
 
-    const strongClauseSplit = findLastMatchingBoundary(
+    const strongClauseSplit = findClosestMatchingBoundary(
       rangeMin,
-      windowEnd,
+      rangeMax,
+      targetPos,
       (pos) =>
         STRONG_CLAUSE_PUNCT_RE.test(text[pos - 1] ?? "") &&
         isFollowedByWhitespace(pos)
@@ -231,16 +382,20 @@ const findSplitPosition = (
       return strongClauseSplit;
     }
 
-    const dashSplit = findLastMatchingBoundary(rangeMin, windowEnd, (pos) =>
-      DASH_PUNCT_RE.test(text[pos - 1] ?? "")
+    const dashSplit = findClosestMatchingBoundary(
+      rangeMin,
+      rangeMax,
+      targetPos,
+      (pos) => DASH_PUNCT_RE.test(text[pos - 1] ?? "")
     );
     if (dashSplit !== -1) {
       return snapOutOfWordToken(dashSplit, start, windowEnd, wordMap);
     }
 
-    const commaSplit = findLastMatchingBoundary(
+    const commaSplit = findClosestMatchingBoundary(
       rangeMin,
-      windowEnd,
+      rangeMax,
+      targetPos,
       (pos) => text[pos - 1] === "," && isFollowedByWhitespace(pos)
     );
     if (commaSplit !== -1) {
@@ -250,23 +405,94 @@ const findSplitPosition = (
     return -1;
   };
 
-  const preferred = findInRange(minPreferred);
-  if (preferred > start) {
-    return preferred;
+  const findConjunctionInRange = (
+    rangeMin: number,
+    rangeMax: number
+  ): number => {
+    if (rangeMin > rangeMax) {
+      return -1;
+    }
+    const conjSplit = findClosestMatchingBoundary(
+      rangeMin,
+      rangeMax,
+      targetPos,
+      (pos) => {
+        if (
+          pos <= start ||
+          pos >= text.length ||
+          !WHITESPACE_RE.test(text[pos] ?? "")
+        ) {
+          return false;
+        }
+        const nextWord = extractWordAfterSpace(text, pos);
+        return CLAUSE_CONJUNCTIONS.has(nextWord);
+      }
+    );
+    return conjSplit > start
+      ? snapOutOfWordToken(conjSplit, start, windowEnd, wordMap)
+      : -1;
+  };
+
+  // 1. Prefer balanced prosodic punctuation splits near the midpoint
+  const balancedPunct = findPunctInRange(balancedMin, balancedMax);
+  if (balancedPunct > start) {
+    return balancedPunct;
   }
 
-  const anyClause = findInRange(start + 1);
-  if (anyClause > start) {
-    return anyClause;
+  // 2. Prefer balanced clause conjunction splits (keeping the conjunction on the next clause)
+  const balancedConj = findConjunctionInRange(balancedMin, balancedMax);
+  if (balancedConj > start) {
+    return balancedConj;
   }
 
-  const spaceSplit = findLastMatchingBoundary(
-    start + 1,
+  // 3. Fall back to punctuation anywhere in the valid part-preserving band
+  const validPunct = findPunctInRange(minForParts, windowEnd);
+  if (validPunct > start) {
+    return validPunct;
+  }
+
+  // 4. Fall back to conjunctions anywhere in the valid part-preserving band
+  const validConj = findConjunctionInRange(minForParts, windowEnd);
+  if (validConj > start) {
+    return validConj;
+  }
+
+  // 5. Balanced whitespace that does not strand a trailing determiner/preposition
+  const cleanSpaceSplit = findClosestMatchingBoundary(
+    balancedMin,
+    balancedMax,
+    targetPos,
+    (pos) => {
+      if (pos >= text.length || !WHITESPACE_RE.test(text[pos] ?? "")) {
+        return false;
+      }
+      const prevWord = extractWordBeforeSpace(text, pos);
+      return !AVOID_TRAILING_FUNCTION_WORDS.has(prevWord);
+    }
+  );
+  if (cleanSpaceSplit > start) {
+    return snapOutOfWordToken(cleanSpaceSplit, start, windowEnd, wordMap);
+  }
+
+  // 6. Closest whitespace in the valid part-preserving band, then anywhere in window
+  const balancedSpace = findClosestMatchingBoundary(
+    minForParts,
     windowEnd,
+    targetPos,
     (pos) => pos < text.length && WHITESPACE_RE.test(text[pos] ?? "")
   );
-  if (spaceSplit > start) {
-    return snapOutOfWordToken(spaceSplit, start, windowEnd, wordMap);
+  if (balancedSpace > start) {
+    return snapOutOfWordToken(balancedSpace, start, windowEnd, wordMap);
+  }
+
+  const anySpace = findClosestMatchingBoundary(
+    start + 1,
+    windowEnd,
+    targetPos,
+    (pos) => pos < text.length && WHITESPACE_RE.test(text[pos] ?? "")
+  );
+  if (anySpace > start) {
+    return snapOutOfWordToken(anySpace, start, windowEnd, wordMap);
   }
 
   // Unbreakable single token longer than maxChunkChars: keep the whole token together
@@ -521,38 +747,129 @@ const buildSentenceChunks = (
   });
 };
 
+interface ChunkCandidate {
+  blockId: string;
+  chunk: TtsChunk;
+  endsWithTerminalPunct: boolean;
+  isSplitPart: boolean;
+}
+
+const buildSentenceCandidates = (
+  sentence: SentenceSpan,
+  rules: SkipRules,
+  maxChunkChars: number
+): ChunkCandidate[] => {
+  const chunks = buildSentenceChunks(sentence, rules, maxChunkChars);
+  const endsWithTerminalPunct = TERMINAL_PUNCT_END_RE.test(
+    sentence.rawText.trimEnd()
+  );
+  const isSplitPart = chunks.length > 1;
+  return chunks.map((chunk) => ({
+    blockId: sentence.blockId,
+    chunk,
+    endsWithTerminalPunct,
+    isSplitPart,
+  }));
+};
+
 const isChunkMergeable = (chunk: TtsChunk): boolean =>
   !chunk.isPlaceholder && !NON_MERGEABLE_BLOCK_TYPES.has(chunk.blockType);
 
-const canMergeChunks = (
-  left: TtsChunk,
-  right: TtsChunk,
-  maxChunkChars: number,
-  minMergeChars: number
-): boolean => {
-  if (!(isChunkMergeable(left) && isChunkMergeable(right))) {
-    return false;
-  }
-  if (left.pageNumber !== right.pageNumber) {
-    return false;
-  }
-  if (
-    left.speakableText.length >= minMergeChars &&
-    right.speakableText.length >= minMergeChars
-  ) {
-    return false;
-  }
+const startsLikeContinuation = (rawText: string): boolean =>
+  CONTINUATION_START_RE.test(rawText.trimStart());
+
+const endsLikeContinuation = (rawText: string): boolean => {
+  const trimmed = rawText.trimEnd();
   return (
-    left.speakableText.length + 1 + right.speakableText.length <= maxChunkChars
+    CLAUSE_PUNCT_END_RE.test(trimmed) || CONTINUATION_END_WORD_RE.test(trimmed)
   );
 };
 
-const mergeTwoChunks = (left: TtsChunk, right: TtsChunk): TtsChunk => {
-  const spokenOffset = left.speakableText.length + 1;
-  const rawOffset = left.rawText.length + 1;
-  const baseWordIndex = left.wordMap.length;
+const getMergedSpokenSeparator = (
+  left: ChunkCandidate,
+  mode: "continuation" | "short"
+): string => {
+  if (
+    mode === "short" &&
+    left.endsWithTerminalPunct &&
+    !TERMINAL_PUNCT_END_RE.test(left.chunk.speakableText.trimEnd())
+  ) {
+    return ". ";
+  }
+  return " ";
+};
 
-  const shiftedRightWordMap: SpokenWordMapping[] = right.wordMap.map(
+const classifyMergeMode = (
+  left: ChunkCandidate,
+  right: ChunkCandidate,
+  maxChunkChars: number,
+  minMergeChars: number
+): "continuation" | "short" | null => {
+  if (!(isChunkMergeable(left.chunk) && isChunkMergeable(right.chunk))) {
+    return null;
+  }
+  // Never glue split sub-parts of an overly long sentence onto an adjacent sentence
+  if (left.isSplitPart || right.isSplitPart) {
+    return null;
+  }
+
+  // 1. Stitch incomplete body sentences broken across blocks, columns, or page turns
+  const isAdjacentPage =
+    right.chunk.pageNumber === left.chunk.pageNumber ||
+    right.chunk.pageNumber === left.chunk.pageNumber + 1;
+  if (
+    left.chunk.blockType === "body" &&
+    right.chunk.blockType === "body" &&
+    isAdjacentPage &&
+    !left.endsWithTerminalPunct &&
+    (left.blockId === right.blockId ||
+      startsLikeContinuation(right.chunk.rawText) ||
+      endsLikeContinuation(left.chunk.rawText))
+  ) {
+    if (
+      left.chunk.speakableText.length + 1 + right.chunk.speakableText.length <=
+      maxChunkChars
+    ) {
+      return "continuation";
+    }
+    return null;
+  }
+
+  // 2. Merge very short adjacent sentences strictly within the same paragraph/block
+  if (
+    left.chunk.pageNumber !== right.chunk.pageNumber ||
+    left.blockId !== right.blockId ||
+    left.chunk.blockType !== right.chunk.blockType
+  ) {
+    return null;
+  }
+  if (
+    left.chunk.speakableText.length >= minMergeChars &&
+    right.chunk.speakableText.length >= minMergeChars
+  ) {
+    return null;
+  }
+
+  const separator = getMergedSpokenSeparator(left, "short");
+  return left.chunk.speakableText.length +
+    separator.length +
+    right.chunk.speakableText.length <=
+    maxChunkChars
+    ? "short"
+    : null;
+};
+
+const mergeTwoCandidates = (
+  left: ChunkCandidate,
+  right: ChunkCandidate,
+  mode: "continuation" | "short"
+): ChunkCandidate => {
+  const spokenSep = getMergedSpokenSeparator(left, mode);
+  const spokenOffset = left.chunk.speakableText.length + spokenSep.length;
+  const rawOffset = left.chunk.rawText.length + 1;
+  const baseWordIndex = left.chunk.wordMap.length;
+
+  const shiftedRightWordMap: SpokenWordMapping[] = right.chunk.wordMap.map(
     (entry, idx) => ({
       ...entry,
       sourceEndChar: entry.sourceEndChar + rawOffset,
@@ -563,39 +880,47 @@ const mergeTwoChunks = (left: TtsChunk, right: TtsChunk): TtsChunk => {
     })
   );
 
-  const shiftedRightSegments: TtsChunkSegment[] = right.segments.map((seg) => ({
-    ...seg,
-    chunkRawEnd: seg.chunkRawEnd + rawOffset,
-    chunkRawStart: seg.chunkRawStart + rawOffset,
-    chunkSpokenEnd: seg.chunkSpokenEnd + spokenOffset,
-    chunkSpokenStart: seg.chunkSpokenStart + spokenOffset,
-  }));
+  const shiftedRightSegments: TtsChunkSegment[] = right.chunk.segments.map(
+    (seg) => ({
+      ...seg,
+      chunkRawEnd: seg.chunkRawEnd + rawOffset,
+      chunkRawStart: seg.chunkRawStart + rawOffset,
+      chunkSpokenEnd: seg.chunkSpokenEnd + spokenOffset,
+      chunkSpokenStart: seg.chunkSpokenStart + spokenOffset,
+    })
+  );
 
-  const sentenceIds = [...left.sentenceIds];
-  for (const id of right.sentenceIds) {
+  const sentenceIds = [...left.chunk.sentenceIds];
+  for (const id of right.chunk.sentenceIds) {
     if (!sentenceIds.includes(id)) {
       sentenceIds.push(id);
     }
   }
 
   return {
-    blockType: left.blockType,
-    id: `${left.primarySentenceId}__merged_${sentenceIds.length}`,
-    isPlaceholder: false,
-    pageNumber: left.pageNumber,
-    primarySentenceId: left.primarySentenceId,
-    rawText: `${left.rawText} ${right.rawText}`,
-    segments: [...left.segments, ...shiftedRightSegments],
-    sentenceIds,
-    speakableText: `${left.speakableText} ${right.speakableText}`,
-    wordMap: [...left.wordMap, ...shiftedRightWordMap],
+    blockId: right.blockId,
+    chunk: {
+      blockType: left.chunk.blockType,
+      id: `${left.chunk.primarySentenceId}__merged_${sentenceIds.length}`,
+      isPlaceholder: false,
+      pageNumber: left.chunk.pageNumber,
+      primarySentenceId: left.chunk.primarySentenceId,
+      rawText: `${left.chunk.rawText} ${right.chunk.rawText}`,
+      segments: [...left.chunk.segments, ...shiftedRightSegments],
+      sentenceIds,
+      speakableText: `${left.chunk.speakableText}${spokenSep}${right.chunk.speakableText}`,
+      wordMap: [...left.chunk.wordMap, ...shiftedRightWordMap],
+    },
+    endsWithTerminalPunct: right.endsWithTerminalPunct,
+    isSplitPart: false,
   };
 };
 
 /**
  * Filters skipped sentences, substitutes placeholders, splits overly long
- * units at clause/word boundaries while preserving `wordMap` offsets, and
- * merges very short adjacent sentences within the same page.
+ * units at balanced clause/conjunction/word boundaries while preserving
+ * `wordMap` offsets, stitches incomplete sentences across blocks/pages, and
+ * merges very short adjacent sentences within the same paragraph block.
  */
 export const buildTtsChunks = (
   sentences: readonly SentenceSpan[],
@@ -611,31 +936,35 @@ export const buildTtsChunks = (
     options.minMergeChars ?? MIN_MERGE_SENTENCE_CHARS
   );
 
-  const preMerged: TtsChunk[] = [];
+  const preMerged: ChunkCandidate[] = [];
   for (const sentence of sentences) {
     if (shouldSkipSentence(sentence, rules)) {
       continue;
     }
-    const parts = buildSentenceChunks(sentence, rules, maxChunkChars);
+    const parts = buildSentenceCandidates(sentence, rules, maxChunkChars);
     for (const part of parts) {
       preMerged.push(part);
     }
   }
 
-  const merged: TtsChunk[] = [];
+  const merged: ChunkCandidate[] = [];
   for (const current of preMerged) {
     const previous = merged.at(-1);
-    if (
-      previous &&
-      canMergeChunks(previous, current, maxChunkChars, minMergeChars)
-    ) {
-      merged[merged.length - 1] = mergeTwoChunks(previous, current);
+    const mergeMode = previous
+      ? classifyMergeMode(previous, current, maxChunkChars, minMergeChars)
+      : null;
+    if (previous && mergeMode) {
+      merged[merged.length - 1] = mergeTwoCandidates(
+        previous,
+        current,
+        mergeMode
+      );
     } else {
       merged.push(current);
     }
   }
 
-  return merged;
+  return merged.map((candidate) => candidate.chunk);
 };
 
 const findSegmentForRange = (

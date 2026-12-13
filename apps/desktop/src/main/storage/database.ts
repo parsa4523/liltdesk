@@ -7,6 +7,7 @@ import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 
+import { SPEECH_NORMALIZATION_VERSION } from "../../core/ingestion/text-normalizer";
 import type {
   ChatMessagePart,
   ChatMessageRecord,
@@ -422,6 +423,17 @@ export class DatabaseManager {
         })
         .run();
 
+      tx.insert(docMeta)
+        .values({
+          key: "speechNormalizationVersion",
+          valueJson: JSON.stringify(SPEECH_NORMALIZATION_VERSION),
+        })
+        .onConflictDoUpdate({
+          set: { valueJson: JSON.stringify(SPEECH_NORMALIZATION_VERSION) },
+          target: docMeta.key,
+        })
+        .run();
+
       const pageRows = doc.pages.map((page) => ({
         height: page.height,
         needsOcr: page.needsOcr,
@@ -573,6 +585,38 @@ export class DatabaseManager {
       sections: sectionRows.map(mapSectionRow),
       sentences: sentenceRows.map(mapSentenceRow),
     };
+  }
+
+  updateSentenceSpeechData(
+    documentHash: string,
+    updatedSentences: readonly SentenceSpan[],
+    normalizationVersion: number
+  ): void {
+    const { db } = this.getDocHandle(documentHash);
+    const serializedVersion = JSON.stringify(normalizationVersion);
+
+    db.transaction((tx) => {
+      for (const sentence of updatedSentences) {
+        tx.update(sentences)
+          .set({
+            speakableText: sentence.speakableText,
+            wordMapJson: JSON.stringify(sentence.wordMap),
+          })
+          .where(eq(sentences.id, sentence.id))
+          .run();
+      }
+
+      tx.insert(docMeta)
+        .values({
+          key: "speechNormalizationVersion",
+          valueJson: serializedVersion,
+        })
+        .onConflictDoUpdate({
+          set: { valueJson: serializedVersion },
+          target: docMeta.key,
+        })
+        .run();
+    });
   }
 
   getDocMeta<T>(documentHash: string, key: string): T | null {
