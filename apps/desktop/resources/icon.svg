@@ -1,0 +1,164 @@
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+      <defs>
+        <filter id="tileShadow" x="-15%" y="-15%" width="130%" height="135%">
+          <feDropShadow dx="0" dy="24" stdDeviation="22" flood-color="#000000" flood-opacity="0.48" />
+          <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#000000" flood-opacity="0.32" />
+        </filter>
+
+        <linearGradient id="bgGrad" x1="15%" y1="5%" x2="85%" y2="95%">
+          <stop offset="0%" stop-color="#323239" />
+          <stop offset="44%" stop-color="#202026" />
+          <stop offset="100%" stop-color="#131317" />
+        </linearGradient>
+
+        <radialGradient id="topSheen" cx="34%" cy="10%" r="65%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14" />
+          <stop offset="55%" stop-color="#ffffff" stop-opacity="0.03" />
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+        </radialGradient>
+
+        <radialGradient id="blueGlow" cx="33%" cy="68%" r="34%">
+          <stop offset="0%" stop-color="#0a84ff" stop-opacity="0.34" />
+          <stop offset="60%" stop-color="#0a84ff" stop-opacity="0.08" />
+          <stop offset="100%" stop-color="#0a84ff" stop-opacity="0" />
+        </radialGradient>
+
+        <radialGradient id="warmGlow" cx="68%" cy="66%" r="34%">
+          <stop offset="0%" stop-color="#f26c38" stop-opacity="0.32" />
+          <stop offset="60%" stop-color="#f26c38" stop-opacity="0.08" />
+          <stop offset="100%" stop-color="#f26c38" stop-opacity="0" />
+        </radialGradient>
+
+        <linearGradient id="rimGrad" x1="10%" y1="0%" x2="90%" y2="100%">
+          <stop offset="0%" stop-color="#e4e4e7" stop-opacity="0.72" />
+          <stop offset="35%" stop-color="#71717a" stop-opacity="0.45" />
+          <stop offset="70%" stop-color="#52525b" stop-opacity="0.38" />
+          <stop offset="100%" stop-color="#a1a1aa" stop-opacity="0.62" />
+        </linearGradient>
+
+        <!-- userSpaceOnUse so vertical center spine line renders identically -->
+        <linearGradient id="bookGrad" gradientUnits="userSpaceOnUse" x1="512" y1="305" x2="512" y2="680">
+          <stop offset="0%" stop-color="#ffffff" />
+          <stop offset="65%" stop-color="#e4e4e7" />
+          <stop offset="100%" stop-color="#9ca3af" />
+        </linearGradient>
+
+        <linearGradient id="waveGrad" gradientUnits="userSpaceOnUse" x1="215" y1="600" x2="810" y2="600">
+          <stop offset="0%" stop-color="#38bdf8" />
+          <stop offset="28%" stop-color="#60a5fa" />
+          <stop offset="50%" stop-color="#f4f4f8" />
+          <stop offset="70%" stop-color="#fb923c" />
+          <stop offset="100%" stop-color="#f26c38" />
+        </linearGradient>
+
+        <filter id="waveGlow" x="-25%" y="-35%" width="150%" height="170%">
+          <feGaussianBlur stdDeviation="18" result="blur" />
+        </filter>
+
+        <filter id="bookShadow" x="-15%" y="-15%" width="130%" height="135%">
+          <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.45" />
+        </filter>
+
+        <clipPath id="squircleClip">
+          <rect x="100" y="100" width="824" height="824" rx="186" ry="186" />
+        </clipPath>
+      </defs>
+
+      <!-- Base macOS Squircle -->
+      <g filter="url(#tileShadow)">
+        <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#bgGrad)" />
+      </g>
+
+      <!-- Inner lighting clipped to squircle -->
+      <g clip-path="url(#squircleClip)">
+        <rect x="100" y="100" width="824" height="824" fill="url(#topSheen)" />
+        <rect x="100" y="100" width="824" height="824" fill="url(#blueGlow)" />
+        <rect x="100" y="100" width="824" height="824" fill="url(#warmGlow)" />
+      </g>
+
+      <!-- Metallic bezel rim -->
+      <rect
+        x="106"
+        y="106"
+        width="812"
+        height="812"
+        rx="180"
+        ry="180"
+        fill="none"
+        stroke="url(#rimGrad)"
+        stroke-width="12"
+      />
+      <rect
+        x="113"
+        y="113"
+        width="798"
+        height="798"
+        rx="173"
+        ry="173"
+        fill="none"
+        stroke="#000000"
+        stroke-opacity="0.35"
+        stroke-width="3"
+      />
+
+      <!-- Subtle ghosted bottom page edge behind waveform -->
+      <path
+        d="M 278 606 Q 395 622 512 686 Q 629 622 746 606"
+        fill="none"
+        stroke="#ffffff"
+        stroke-opacity="0.16"
+        stroke-width="24"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+
+      <!-- Crisp Open Book Silhouette -->
+      <g filter="url(#bookShadow)">
+        <path
+          d="M 278 592 L 278 336 C 278 320 292 310 308 313 C 388 328 456 350 512 396 C 568 350 636 328 716 313 C 732 310 746 320 746 336 L 746 592"
+          fill="none"
+          stroke="url(#bookGrad)"
+          stroke-width="34"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <line
+          x1="512"
+          y1="396"
+          x2="512"
+          y2="672"
+          stroke="url(#bookGrad)"
+          stroke-width="32"
+          stroke-linecap="round"
+        />
+      </g>
+
+      <!-- Glowing Audio Waveform Ribbon -->
+      <path
+        d="M 218 612 C 266 612 294 612 318 592 C 342 570 364 520 398 524 C 436 528 464 698 512 702 C 560 706 588 486 632 490 C 672 494 694 632 732 634 C 758 636 774 612 806 612"
+        fill="none"
+        stroke="url(#waveGrad)"
+        stroke-width="38"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        opacity="0.58"
+        filter="url(#waveGlow)"
+      />
+      <path
+        d="M 218 612 C 266 612 294 612 318 592 C 342 570 364 520 398 524 C 436 528 464 698 512 702 C 560 706 588 486 632 490 C 672 494 694 632 732 634 C 758 636 774 612 806 612"
+        fill="none"
+        stroke="url(#waveGrad)"
+        stroke-width="30"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M 218 612 C 266 612 294 612 318 592 C 342 570 364 520 398 524 C 436 528 464 698 512 702 C 560 706 588 486 632 490 C 672 494 694 632 732 634 C 758 636 774 612 806 612"
+        fill="none"
+        stroke="#ffffff"
+        stroke-opacity="0.48"
+        stroke-width="10"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>

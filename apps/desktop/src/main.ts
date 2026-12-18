@@ -1,7 +1,16 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeImage,
+  session,
+  shell,
+} from "electron";
 import log from "electron-log";
 import started from "electron-squirrel-startup";
 
@@ -226,11 +235,30 @@ const buildCrossPlatformChromeOptions = (
         titleBarStyle: "hidden",
       };
 
+const resolveAppIconPath = (): string | undefined => {
+  const candidates = app.isPackaged
+    ? [path.join(process.resourcesPath, "icon.png")]
+    : [
+        path.join(app.getAppPath(), "resources", "icon.png"),
+        path.resolve(import.meta.dirname, "../../resources/icon.png"),
+      ];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return undefined;
+};
+
 const createMainWindow = async (): Promise<BrowserWindow> => {
   const isMac = process.platform === "darwin";
+  const iconPath = resolveAppIconPath();
   const win = new BrowserWindow({
     backgroundColor: isMac ? "#00000000" : "#141416",
     height: 920,
+    ...(iconPath ? { icon: iconPath } : {}),
     minHeight: 620,
     minWidth: 960,
     title: "Liltdesk — AI-Native Study Workspace",
@@ -266,9 +294,11 @@ const openOrFocusDetachedCanvas = async (
   }
 
   const isMac = process.platform === "darwin";
+  const iconPath = resolveAppIconPath();
   const win = new BrowserWindow({
     backgroundColor: isMac ? "#00000000" : "#141416",
     height: 760,
+    ...(iconPath ? { icon: iconPath } : {}),
     minHeight: 480,
     minWidth: 640,
     title: "Concept Canvas — Liltdesk",
@@ -302,6 +332,16 @@ const shutdownTtsSafely = async (ttsService: TtsService): Promise<void> => {
 
 const main = async (): Promise<void> => {
   await app.whenReady();
+
+  if (process.platform === "darwin" && !app.isPackaged) {
+    const iconPath = resolveAppIconPath();
+    if (iconPath) {
+      const dockIcon = nativeImage.createFromPath(iconPath);
+      if (!dockIcon.isEmpty()) {
+        app.dock?.setIcon(dockIcon);
+      }
+    }
+  }
 
   configureContentSecurityPolicy();
 

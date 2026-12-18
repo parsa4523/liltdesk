@@ -7,10 +7,14 @@ import type { ForgeConfig } from "@electron-forge/shared-types";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
 
 const config: ForgeConfig = {
-  makers: [new MakerZIP({}, ["darwin"]), new MakerDMG({}, ["darwin"])],
+  makers: [
+    new MakerZIP({}, ["darwin"]),
+    new MakerDMG({ icon: "./resources/icon.icns" }, ["darwin"]),
+  ],
   packagerConfig: {
     asar: true,
-    extraResource: ["./drizzle"],
+    extraResource: ["./drizzle", "./resources/icon.png"],
+    icon: "./resources/icon",
   },
   plugins: [
     new AutoUnpackNativesPlugin({}),

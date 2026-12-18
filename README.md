@@ -1,6 +1,18 @@
-# Liltdesk
+<p align="center">
+  <img src="./assets/banner.png" alt="Liltdesk — Local-first AI reading and synced audio workspace" width="100%" />
+</p>
 
-An **AI-native, local-first desktop study workspace** for deeply reading and listening to complex PDFs—built for technical papers, research documents, and dense non-fiction.
+<h1 align="center">Liltdesk</h1>
+
+<p align="center">
+  An <strong>AI-native, local-first desktop study workspace</strong> for deeply reading and listening to complex PDFs—built for technical papers, research documents, and dense non-fiction.
+</p>
+
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-0a84ff.svg" alt="License: Apache-2.0" /></a>
+  <img src="https://img.shields.io/badge/Platform-macOS-18181b.svg" alt="Platform: macOS" />
+  <img src="https://img.shields.io/badge/Built_with-Electron_%2B_React_19-27272a.svg" alt="Built with Electron + React 19" />
+</p>
 
 ## Features
 
