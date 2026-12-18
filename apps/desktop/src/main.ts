@@ -233,7 +233,7 @@ const createMainWindow = async (): Promise<BrowserWindow> => {
     height: 920,
     minHeight: 620,
     minWidth: 960,
-    title: "PDF Reader — AI-Native Study Workspace",
+    title: "Liltdesk — AI-Native Study Workspace",
     ...buildCrossPlatformChromeOptions(isMac),
     webPreferences: {
       contextIsolation: true,
@@ -271,7 +271,7 @@ const openOrFocusDetachedCanvas = async (
     height: 760,
     minHeight: 480,
     minWidth: 640,
-    title: "Concept Canvas — PDF Reader",
+    title: "Concept Canvas — Liltdesk",
     ...buildCrossPlatformChromeOptions(isMac),
     webPreferences: {
       contextIsolation: true,

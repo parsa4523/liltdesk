@@ -1,3 +1,3 @@
 {
-  "extends": "@pdf-reader/config/tsconfig.base.json"
+  "extends": "@liltdesk/config/tsconfig.base.json"
 }

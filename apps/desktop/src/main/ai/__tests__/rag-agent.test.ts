@@ -362,7 +362,7 @@ describe("RagIndexManager", () => {
   let tempRoot: string;
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(tmpdir(), "pdf-reader-rag-test-"));
+    tempRoot = mkdtempSync(path.join(tmpdir(), "liltdesk-rag-test-"));
   });
 
   afterEach(() => {

@@ -1,45 +1,61 @@
-# pdf-reader
+# Liltdesk
 
-This project was created with [Better-T-Stack](https://github.com/AmanVarshney01/create-better-t-stack), a modern TypeScript stack.
+An **AI-native, local-first desktop study workspace** for deeply reading and listening to complex PDFs—built for technical papers, research documents, and dense non-fiction.
 
 ## Features
 
-- **TypeScript** - For type safety and improved developer experience
-- **Turborepo** - Optimized monorepo build system
+- **Synchronized Audio Reading (TTS + Auto-Follow):** Click any sentence to read aloud with live sentence and word highlighting, smart auto-scrolling, and skip rules. Supports local neural TTS (`audio.cpp`), macOS native speech (`AVSpeechSynthesizer`), OpenAI-compatible local servers, Edge TTS, OpenAI, ElevenLabs, and Cartesia.
+- **Layout-Aware Ingestion & Local OCR:** Recovers reading order across multi-column papers, repairs line-break hyphenation, filters repeating headers/footers, and normalizes math/numbers for natural speech—with local OCR via Apple Vision (macOS) and PaddleOCR ONNX fallback.
+- **Context-Aware AI Reading Companion:** Chat with local (Ollama / LM Studio / OpenAI-compatible) or cloud models (OpenAI, Anthropic, Google, OpenRouter) backed by per-document hybrid RAG (BM25 + vector via Orama), visual page inspection, and tools to navigate or annotate the PDF.
+- **Bidirectional Concept Canvas:** An on-demand Excalidraw whiteboard (floating overlay, docked split pane, or detached window) where both you and the AI companion can sketch diagrams, convert Mermaid graphs, and link nodes back to exact PDF pages.
+- **Local-First Persistence & Export:** Document annotations, highlights, chat history, canvases, and indexes are stored locally in SQLite and your OS keychain (`safeStorage`), with structured Markdown export.
+
+## Tech Stack
+
+- **Desktop Shell:** Electron, Electron Forge, Vite
+- **UI:** React 19, TypeScript, Tailwind CSS v4, Base UI / shadcn, Zustand, Excalidraw, PDF.js
+- **AI & Search:** Mastra (`@mastra/core`, `@mastra/rag`), Vercel AI SDK, Orama, `@huggingface/transformers`
+- **Persistence:** SQLite (`better-sqlite3` + Drizzle ORM)
+- **Monorepo & Tooling:** Bun workspaces, Turborepo, Ultracite (`oxlint` + `oxfmt`)
 
 ## Getting Started
 
-First, install the dependencies:
+### Prerequisites
+
+- [Bun](https://bun.sh/) (`bun@1.4.4` or compatible)
+- macOS (Apple Silicon primary target; structured for Windows/Linux expansion)
+
+### Install & Run
 
 ```bash
 bun install
-```
-
-Then, run the development server:
-
-```bash
 bun run dev
 ```
 
-## Environment Configuration
+### Scripts
 
-Each app owns its environment schema in `.env.schema`. Varlock generates `src/env.ts` during installation; run `bun run env:generate` after changing a schema. Commit schemas, and keep secrets in ignored env files or your deployment platform.
-
-Import the generated `ENV` accessor in application code. Shared database and auth packages receive configuration or initialized clients from the application. See [Varlock's monorepo guide](https://varlock.dev/guides/monorepos/).
-
-Bun's automatic env loading is disabled in `bunfig.toml`; the framework integration or server bootstrap loads Varlock. Node deployments must include Varlock and its dependencies alongside the app schema.
-
-Run standalone Node/Bun tools that use Varlock from the owning app directory so they load that app's schema and env files. `env:generate` only generates TypeScript files; it does not initialize environment values in a subsequent command.
+| Command               | Description                                    |
+| :-------------------- | :--------------------------------------------- |
+| `bun run dev`         | Start Liltdesk in development mode             |
+| `bun run build`       | Package/build the desktop application          |
+| `bun run check-types` | Type-check all workspaces                      |
+| `bun run check`       | Lint and format check (`ultracite check`)      |
+| `bun run fix`         | Auto-fix lint and formatting (`ultracite fix`) |
 
 ## Project Structure
 
-```
-pdf-reader/
+```text
+liltdesk/
 ├── apps/
+│   └── desktop/        # Electron main, preload, renderer, TTS/OCR/AI engines
+└── packages/
+    └── config/         # Shared TypeScript configuration
 ```
 
-## Available Scripts
+## License
 
-- `bun run dev`: Start all applications in development mode
-- `bun run build`: Build all applications
-- `bun run check-types`: Check TypeScript types across all apps
+Liltdesk is licensed under the [Apache License 2.0](./LICENSE).
+
+### Third-Party Models & Runtimes
+
+Liltdesk does not bundle model weights in this repository. Optional local TTS, alignment, embedding, and OCR models downloaded at runtime remain subject to their respective upstream licenses (for example, Apache-2.0 for Kokoro / Qwen3 Forced Aligner, and CC-BY-NC-4.0 for Meta's optional MMS-300M Forced Aligner). Please review the license of any model you choose to download.

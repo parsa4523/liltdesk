@@ -28,7 +28,7 @@ import { useChatStore } from "./store/chat-store";
 import { useTtsStore } from "./store/tts-store";
 import { useWorkspaceStore } from "./store/workspace-store";
 
-const DETACHED_NAV_CHANNEL = "pdf-reader:detached-nav";
+const DETACHED_NAV_CHANNEL = "liltdesk:detached-nav";
 
 const isTypingTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) {
@@ -677,7 +677,7 @@ export const App = () => {
                 </svg>
               </div>
               <span className="text-foreground/90 truncate text-xs font-medium tracking-tight">
-                {activeDocument ? activeDocument.metadata.title : "PDF Reader"}
+                {activeDocument ? activeDocument.metadata.title : "Liltdesk"}
               </span>
               {activeDocument ? (
                 <span className="text-muted-foreground/75 hidden shrink-0 font-mono text-[10px] sm:inline">

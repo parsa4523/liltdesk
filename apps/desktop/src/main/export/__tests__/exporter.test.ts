@@ -173,7 +173,7 @@ describe("Document Exporter", () => {
   let tmpDir: string;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-reader-export-test-"));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "liltdesk-export-test-"));
   });
 
   afterEach(() => {

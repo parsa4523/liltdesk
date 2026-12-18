@@ -1,9 +1,9 @@
 {
-  "name": "@pdf-reader/desktop",
+  "name": "@liltdesk/desktop",
   "version": "0.0.0",
   "private": true,
-  "description": "PDF Reader desktop app",
-  "license": "UNLICENSED",
+  "description": "Liltdesk — AI-native, local-first PDF study workspace with synchronized TTS and concept canvas",
+  "license": "Apache-2.0",
   "main": ".vite/build/main.cjs",
   "scripts": {
     "dev": "electron-forge start",
@@ -74,7 +74,7 @@
     "@electron-forge/plugin-vite": "^8.0.1",
     "@electron-forge/shared-types": "^8.0.1",
     "@electron/fuses": "^2.1.3",
-    "@pdf-reader/config": "workspace:*",
+    "@liltdesk/config": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",
     "@types/electron-squirrel-startup": "^1.0.2",
     "@types/katex": "^0.16.8",
@@ -88,5 +88,5 @@
     "typescript": "^6.0.3",
     "vite": "^8.4.1"
   },
-  "productName": "PDF Reader"
+  "productName": "Liltdesk"
 }

@@ -97,7 +97,7 @@ export const DetachedCanvasApp = ({
 
       if (typeof BroadcastChannel !== "undefined") {
         const channel = new BroadcastChannel(
-          `pdf-reader-navigate-${documentHash}`
+          `liltdesk-navigate-${documentHash}`
         );
         const message = {
           flashHighlight: true,

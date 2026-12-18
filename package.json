@@ -1,6 +1,7 @@
 {
-  "name": "pdf-reader",
+  "name": "liltdesk",
   "private": true,
+  "license": "Apache-2.0",
   "workspaces": [
     "apps/*",
     "packages/*"
@@ -17,7 +18,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@pdf-reader/config": "workspace:*",
+    "@liltdesk/config": "workspace:*",
     "@types/node": "^26.6.6",
     "oxfmt": "^0.71.0",
     "oxlint": "^1.86.0",

@@ -204,7 +204,7 @@ describe("Local Storage Suite", () => {
   let dbManager: DatabaseManager;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-reader-storage-test-"));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "liltdesk-storage-test-"));
     paths = createAppPaths(tmpDir);
     dbManager = new DatabaseManager(paths);
   });

@@ -63,7 +63,7 @@ describe("AgentService error handling, reasoning parsing & chat store", () => {
   let db: DatabaseManager;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-reader-chat-test-"));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "liltdesk-chat-test-"));
     db = new DatabaseManager(createAppPaths(tmpDir));
     useChatStore.getState().resetForDocument();
   });

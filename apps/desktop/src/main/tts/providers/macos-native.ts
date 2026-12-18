@@ -397,7 +397,7 @@ export class MacOsNativeTtsProvider implements SyncedTTSProvider {
 
     const tempBase = path.join(
       os.tmpdir(),
-      `pdf-reader-${this.id}-${randomUUID()}`
+      `liltdesk-${this.id}-${randomUUID()}`
     );
     const wavPath = `${tempBase}.wav`;
     const aiffPath = `${tempBase}.aiff`;

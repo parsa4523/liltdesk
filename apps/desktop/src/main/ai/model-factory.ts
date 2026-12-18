@@ -95,8 +95,8 @@ export const createLanguageModel = (
           DEFAULT_OPENROUTER_BASE_URL
         ),
         headers: {
-          "HTTP-Referer": "https://pdf-reader.local",
-          "X-Title": "AI-Native PDF Reader",
+          "HTTP-Referer": "https://liltdesk.local",
+          "X-Title": "Liltdesk",
         },
         name: "openrouter",
       });
@@ -433,8 +433,8 @@ const fetchOpenRouterModels = async (
     }[];
   }>("https://openrouter.ai/api/v1/models", timeoutMs, fetchImpl, {
     Authorization: `Bearer ${apiKey}`,
-    "HTTP-Referer": "https://pdf-reader.local",
-    "X-Title": "AI-Native PDF Reader",
+    "HTTP-Referer": "https://liltdesk.local",
+    "X-Title": "Liltdesk",
   });
 
   if (!Array.isArray(payload?.data)) {

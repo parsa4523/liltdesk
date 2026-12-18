@@ -1,5 +1,5 @@
 {
-  "extends": "@pdf-reader/config/tsconfig.base.json",
+  "extends": "@liltdesk/config/tsconfig.base.json",
   "compilerOptions": {
     "jsx": "react-jsx",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],

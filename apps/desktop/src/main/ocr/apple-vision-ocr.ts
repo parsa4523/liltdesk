@@ -177,7 +177,7 @@ export class AppleVisionOcrProvider implements OcrProvider {
 
     const tempPngPath = path.join(
       os.tmpdir(),
-      `pdf-reader-ocr-${process.pid}-${crypto.randomUUID()}.png`
+      `liltdesk-ocr-${process.pid}-${crypto.randomUUID()}.png`
     );
 
     const cliArgs = ["--image", tempPngPath];

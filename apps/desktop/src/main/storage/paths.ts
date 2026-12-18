@@ -62,7 +62,7 @@ export const resolveDefaultUserDataDir = (): string => {
   if (electronDir) {
     return electronDir;
   }
-  return path.join(os.tmpdir(), "pdf-reader-user-data");
+  return path.join(os.tmpdir(), "liltdesk-user-data");
 };
 
 const sanitizeDocumentHash = (documentHash: string): string => {
