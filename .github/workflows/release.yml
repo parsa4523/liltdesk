@@ -95,7 +95,7 @@ jobs:
             arch: x64
             os_label: windows
           - label: Linux (x64)
-            os: ubuntu-latest
+            os: ubuntu-22.04
             platform: linux
             arch: x64
             os_label: linux
