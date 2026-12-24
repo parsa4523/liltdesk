@@ -31,6 +31,16 @@ const resolveDefaultSwiftSourcePath = (): string => {
     "apple-vision-helper.swift"
   );
   const candidates = [
+    ...(process.resourcesPath
+      ? [
+          path.join(
+            process.resourcesPath,
+            "helpers",
+            "apple-vision-helper.swift"
+          ),
+          path.join(process.resourcesPath, "apple-vision-helper.swift"),
+        ]
+      : []),
     defaultPath,
     path.resolve(
       process.cwd(),

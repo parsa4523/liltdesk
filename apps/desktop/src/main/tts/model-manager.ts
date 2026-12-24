@@ -648,7 +648,26 @@ export class ModelManager {
       const tarArgs = asset.isZip
         ? ["-xf", archivePath, "-C", runtimeDir]
         : ["-xzf", archivePath, "-C", runtimeDir];
-      await execFileAsync("tar", tarArgs, { signal });
+      try {
+        await execFileAsync("tar", tarArgs, { signal });
+      } catch (tarError) {
+        if (process.platform === "win32" && asset.isZip) {
+          const escapedArchive = archivePath.replaceAll("'", "''");
+          const escapedDest = runtimeDir.replaceAll("'", "''");
+          await execFileAsync(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              `Expand-Archive -LiteralPath '${escapedArchive}' -DestinationPath '${escapedDest}' -Force`,
+            ],
+            { signal }
+          );
+        } else {
+          throw tarError;
+        }
+      }
 
       const resolved = await this.resolveAudioCppBinaryPath();
       if (!resolved) {

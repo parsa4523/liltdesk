@@ -1,9 +1,15 @@
 {
   "name": "@liltdesk/desktop",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Liltdesk — AI-native, local-first PDF study workspace with synchronized TTS and concept canvas",
+  "homepage": "https://github.com/parsa4523/liltdesk",
   "license": "Apache-2.0",
+  "author": "Liltdesk Contributors",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/parsa4523/liltdesk.git"
+  },
   "main": ".vite/build/main.cjs",
   "scripts": {
     "dev": "electron-forge start",
@@ -67,7 +73,10 @@
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",
+    "@electron-forge/maker-deb": "^8.1.2",
     "@electron-forge/maker-dmg": "^8.0.1",
+    "@electron-forge/maker-rpm": "^8.1.2",
+    "@electron-forge/maker-squirrel": "^8.1.2",
     "@electron-forge/maker-zip": "^8.0.1",
     "@electron-forge/plugin-auto-unpack-natives": "^8.0.1",
     "@electron-forge/plugin-fuses": "^8.0.1",

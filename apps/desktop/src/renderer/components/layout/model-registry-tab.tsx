@@ -26,6 +26,7 @@ import {
 import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 
+import { useWindowChromeState } from "@/components/layout/window-title-bar";
 import { SearchableModelPicker } from "@/components/ui/model-picker";
 import { Segmented } from "@/components/ui/segmented-control";
 import {
@@ -1466,15 +1467,18 @@ export const ModelRegistryTab = ({
     ]
   );
 
+  const { platform } = useWindowChromeState();
+
   const ttsOptions = useMemo(
     () =>
       buildTtsRoleOptions({
         localModels: models,
+        platform,
         secretStatuses,
         settings,
         voices,
       }),
-    [models, secretStatuses, settings, voices]
+    [models, platform, secretStatuses, settings, voices]
   );
 
   const alignerOptions = useMemo(

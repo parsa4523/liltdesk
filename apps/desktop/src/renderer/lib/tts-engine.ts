@@ -4,6 +4,7 @@ import type {
   SentenceSpan,
   SpokenWordMapping,
 } from "../../shared/types/document";
+import { getDefaultTtsSelection } from "../../shared/types/settings";
 import type {
   LiveRangeEvent,
   SkipRules,
@@ -26,6 +27,19 @@ export type { TtsChunk, TtsChunkSegment } from "./tts-chunker";
 const ACTIVE_SYNTHESIS_PRIORITY = 10;
 const LOOKAHEAD_SYNTHESIS_PRIORITY = 0;
 const MAX_BUFFER_CACHE_ENTRIES = 16;
+const MAC_UA_RE = /Mac|iPhone|iPad/u;
+
+const detectDefaultPlatform = (): string => {
+  if (typeof navigator !== "undefined") {
+    return MAC_UA_RE.test(navigator.platform || navigator.userAgent)
+      ? "darwin"
+      : "linux";
+  }
+  if (typeof process !== "undefined" && typeof process.platform === "string") {
+    return process.platform;
+  }
+  return "darwin";
+};
 
 export interface ProviderQueueConfig {
   concurrency: number;
@@ -208,7 +222,9 @@ export class SyncedTtsEngine {
     this.transport = options.transport ?? getDefaultTransport();
     this.onStateChange = options.onStateChange;
 
-    const initialProviderId = options.initialProviderId ?? "macos-native";
+    const defaultTts = getDefaultTtsSelection(detectDefaultPlatform());
+    const initialProviderId =
+      options.initialProviderId ?? defaultTts.providerId;
     this.lookaheadQueue = new PQueue({
       concurrency: PROVIDER_QUEUE_CONFIG[initialProviderId].concurrency,
     });
@@ -226,8 +242,7 @@ export class SyncedTtsEngine {
       providerId: initialProviderId,
       speakingExplanation: false,
       speed: options.initialSpeed ?? 1,
-      voiceId:
-        options.initialVoiceId ?? "com.apple.voice.compact.en-US.Samantha",
+      voiceId: options.initialVoiceId ?? defaultTts.voiceId,
     };
   }
 

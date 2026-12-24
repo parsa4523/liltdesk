@@ -116,6 +116,7 @@ describe("model-catalog inactive cloud options & live merging", () => {
 
     const ttsOptions = buildTtsRoleOptions({
       localModels,
+      platform: "darwin",
       secretStatuses: NO_KEYS,
       settings: DEFAULT_APP_SETTINGS,
       voices: [],
@@ -129,6 +130,20 @@ describe("model-catalog inactive cloud options & live merging", () => {
       (o) => o.providerKey === "macos-native"
     );
     expect(macOsNative?.disabled).toBeFalsy();
+
+    const linuxTtsOptions = buildTtsRoleOptions({
+      localModels,
+      platform: "linux",
+      secretStatuses: NO_KEYS,
+      settings: DEFAULT_APP_SETTINGS,
+      voices: [],
+    });
+    expect(
+      linuxTtsOptions.find((o) => o.providerKey === "macos-native")
+    ).toBeUndefined();
+    expect(
+      linuxTtsOptions.find((o) => o.providerKey === "audio-cpp")?.disabled
+    ).toBeFalsy();
 
     const embedOptions = buildEmbeddingRoleOptions({
       activeProfile: DEFAULT_APP_SETTINGS.embeddingModel,

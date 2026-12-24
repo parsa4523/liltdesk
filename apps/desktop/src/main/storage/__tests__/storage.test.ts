@@ -467,6 +467,26 @@ describe("Local Storage Suite", () => {
     expect(reloaded.rag.enableRerank).toBe(true);
   });
 
+  it("uses audio-cpp defaults on Windows and Linux and migrates macos-native settings", () => {
+    const linuxPaths = createAppPaths(path.join(tmpDir, "linux-user-data"));
+    const linuxDefaults = new SettingsStore(linuxPaths, "linux").load();
+    expect(linuxDefaults.tts.providerId).toBe("audio-cpp");
+    expect(linuxDefaults.tts.voiceId).toBe("af_heart");
+
+    const winPaths = createAppPaths(path.join(tmpDir, "win-user-data"));
+    const macStore = new SettingsStore(winPaths, "darwin");
+    macStore.update({
+      tts: {
+        providerId: "macos-native",
+        voiceId: "com.apple.voice.compact.en-US.Samantha",
+      },
+    });
+
+    const migratedWin = new SettingsStore(winPaths, "win32").load();
+    expect(migratedWin.tts.providerId).toBe("audio-cpp");
+    expect(migratedWin.tts.voiceId).toBe("af_heart");
+  });
+
   it("encrypts secrets via safeStorage adapter and falls back gracefully", () => {
     const mockAdapter: SafeStorageAdapter = {
       decryptString: (buf) => buf.toString("utf-8").replace(/^enc:/u, ""),

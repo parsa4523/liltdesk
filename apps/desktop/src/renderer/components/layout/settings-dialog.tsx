@@ -16,6 +16,7 @@ import type { FormEvent } from "react";
 import { toast } from "sonner";
 
 import { ModelRegistryTab } from "@/components/layout/model-registry-tab";
+import { useWindowChromeState } from "@/components/layout/window-title-bar";
 import { SearchableModelPicker } from "@/components/ui/model-picker";
 import { Segmented } from "@/components/ui/segmented-control";
 import {
@@ -481,10 +482,18 @@ const ApiKeysSection = ({
     }
   };
 
+  const { platform } = useWindowChromeState();
+  let credentialStoreName = "System Keyring";
+  if (platform === "darwin") {
+    credentialStoreName = "macOS Keychain";
+  } else if (platform === "win32") {
+    credentialStoreName = "Windows Credential Manager";
+  }
+
   return (
     <SettingsSection
-      description="Stored encrypted via Electron safeStorage (macOS Keychain). Saved keys are never shown back in plaintext."
-      title="API Keys (Keychain)"
+      description={`Stored encrypted via Electron safeStorage (${credentialStoreName}). Saved keys are never shown back in plaintext.`}
+      title="API Keys"
     >
       <div className="space-y-2">
         {API_KEY_PROVIDERS.map((entry) => {
@@ -507,7 +516,7 @@ const ApiKeysSection = ({
                 {isSaved ? (
                   <Badge variant="emerald">
                     <CheckCircle2 className="h-3 w-3" />
-                    Saved in Keychain
+                    Saved securely
                   </Badge>
                 ) : (
                   <span className="text-[10px] text-zinc-500">Not set</span>
@@ -944,8 +953,15 @@ const TtsAndSpeechTab = ({
   onClearTtsCache,
   isClearingCache,
 }: TtsAndSpeechTabProps) => {
+  const { platform } = useWindowChromeState();
   const { tts } = settings;
   const providerVoices = voices.filter((v) => v.providerId === tts.providerId);
+  const availableTtsProviders = TTS_PROVIDER_OPTIONS.filter(
+    (opt) =>
+      opt.value !== "macos-native" ||
+      platform === "darwin" ||
+      tts.providerId === "macos-native"
+  );
 
   const updateTts = (patch: Partial<AppSettings["tts"]>) => {
     onUpdateSettings({
@@ -996,7 +1012,7 @@ const TtsAndSpeechTab = ({
               }}
               value={tts.providerId}
             >
-              {TTS_PROVIDER_OPTIONS.map((opt) => (
+              {availableTtsProviders.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
@@ -1358,7 +1374,7 @@ const CanvasAndRagTab = ({
       </SettingsSection>
 
       <SettingsSection
-        description="Automatically run Tier 1 local bounding-box OCR (Apple Vision on macOS) on scanned or image-only PDF pages."
+        description="Automatically run Tier 1 local bounding-box OCR (Apple Vision on macOS, PaddleOCR ONNX on Windows/Linux) on scanned or image-only PDF pages."
         title="Local OCR"
       >
         <div className="space-y-3">
@@ -1593,7 +1609,7 @@ export const SettingsDialog = () => {
       setSecretStatuses(statuses);
       setVoices(refreshedVoices);
       setRemoteProviderModels(remoteModels);
-      toast.success("API key saved securely in Keychain");
+      toast.success("API key saved securely");
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to save API key";
@@ -1610,7 +1626,7 @@ export const SettingsDialog = () => {
       ]);
       setSecretStatuses(statuses);
       setRemoteProviderModels(remoteModels);
-      toast.success("API key removed from Keychain");
+      toast.success("API key removed");
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to remove API key";

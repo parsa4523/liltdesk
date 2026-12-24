@@ -6,6 +6,7 @@ export default defineConfig({
     rollupOptions: {
       external: [
         "better-sqlite3",
+        "docling.rs",
         "onnxruntime-node",
         "sharp",
         "electron-log",

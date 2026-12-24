@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-0a84ff.svg" alt="License: Apache-2.0" /></a>
-  <img src="https://img.shields.io/badge/Platform-macOS-18181b.svg" alt="Platform: macOS" />
+  <img src="https://img.shields.io/badge/Platform-macOS_%7C_Windows_%7C_Linux-18181b.svg" alt="Platform: macOS | Windows | Linux" />
   <img src="https://img.shields.io/badge/Built_with-Electron_%2B_React_19-27272a.svg" alt="Built with Electron + React 19" />
 </p>
 
@@ -35,7 +35,8 @@
 ### Prerequisites
 
 - [Bun](https://bun.sh/) (`bun@1.4.4` or compatible)
-- macOS (Apple Silicon primary target; structured for Windows/Linux expansion)
+- Node.js 22+ (for Electron Forge packaging)
+- macOS, Windows, or Linux (on Linux, install `dpkg`, `fakeroot`, and `rpm` to build `.deb`/`.rpm` installers)
 
 ### Install & Run
 
@@ -53,6 +54,20 @@ bun run dev
 | `bun run check-types` | Type-check all workspaces                      |
 | `bun run check`       | Lint and format check (`ultracite check`)      |
 | `bun run fix`         | Auto-fix lint and formatting (`ultracite fix`) |
+
+### Releases
+
+Pushing a version tag (`v*.*.*`) or manually triggering the **Release** workflow in GitHub Actions builds installers for macOS (`.dmg`, `.zip`), Windows (`.exe`, portable `.zip`), and Linux (`.deb`, `.rpm`, `.zip`), generates `SHA256SUMS.txt`, and creates a **Draft GitHub Release** for review before publishing:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Builds are unsigned by default. To enable automated code signing and notarization, add the following repository secrets in GitHub:
+
+- **macOS:** `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_IDENTITY`, and (for notarization) `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`
+- **Windows:** `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`
 
 ## Project Structure
 

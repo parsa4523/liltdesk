@@ -105,13 +105,19 @@ const mapGender = (raw?: string): "female" | "male" | "neutral" | undefined => {
 
 const resolveDefaultSwiftSourcePath = (): string => {
   // The Vite build flattens main into `.vite/build`, so `import.meta.dirname`
-  // points there and never contains the source. Probe the dev source trees too;
-  // without this the provider silently reports a missing compiler.
+  // points there and never contains the source. Probe packaged resources and
+  // dev source trees; without this the provider silently reports a missing compiler.
   const defaultPath = path.join(
     import.meta.dirname ?? process.cwd(),
     HELPER_SOURCE_NAME
   );
   const candidates = [
+    ...(process.resourcesPath
+      ? [
+          path.join(process.resourcesPath, "helpers", HELPER_SOURCE_NAME),
+          path.join(process.resourcesPath, HELPER_SOURCE_NAME),
+        ]
+      : []),
     defaultPath,
     path.resolve(
       process.cwd(),

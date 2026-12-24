@@ -436,6 +436,8 @@ const discoverEspeakPaths = async (): Promise<{
   dataPath?: string;
   libraryPath?: string;
 }> => {
+  const envDataPath = process.env.ESPEAK_DATA_PATH?.trim();
+
   if (process.platform === "darwin") {
     const [libraryPath, dataPath] = await Promise.all([
       findFirstExistingPath([
@@ -445,6 +447,7 @@ const discoverEspeakPaths = async (): Promise<{
         "/usr/local/lib/libespeak-ng.1.dylib",
       ]),
       findFirstExistingPath([
+        ...(envDataPath ? [envDataPath] : []),
         "/opt/homebrew/share/espeak-ng-data",
         "/usr/local/share/espeak-ng-data",
       ]),
@@ -460,9 +463,31 @@ const discoverEspeakPaths = async (): Promise<{
         "/usr/lib/libespeak-ng.so.1",
       ]),
       findFirstExistingPath([
+        ...(envDataPath ? [envDataPath] : []),
         "/usr/lib/x86_64-linux-gnu/espeak-ng-data",
         "/usr/lib/aarch64-linux-gnu/espeak-ng-data",
         "/usr/share/espeak-ng-data",
+      ]),
+    ]);
+    return { dataPath, libraryPath };
+  }
+  if (process.platform === "win32") {
+    const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
+    const programFilesX86 =
+      process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
+    const localAppData = process.env.LOCALAPPDATA;
+    const baseDirs = [
+      path.join(programFiles, "eSpeak NG"),
+      path.join(programFilesX86, "eSpeak NG"),
+      ...(localAppData ? [path.join(localAppData, "eSpeak NG")] : []),
+    ];
+    const [libraryPath, dataPath] = await Promise.all([
+      findFirstExistingPath(
+        baseDirs.map((dir) => path.join(dir, "libespeak-ng.dll"))
+      ),
+      findFirstExistingPath([
+        ...(envDataPath ? [envDataPath] : []),
+        ...baseDirs.map((dir) => path.join(dir, "espeak-ng-data")),
       ]),
     ]);
     return { dataPath, libraryPath };
@@ -472,10 +497,16 @@ const discoverEspeakPaths = async (): Promise<{
 
 const formatSynthesisError = (status: number, errorText: string): string => {
   if (errorText.toLowerCase().includes("espeak")) {
-    const installHint =
-      process.platform === "darwin"
-        ? "Install it with: brew install espeak-ng"
-        : "Install libespeak-ng and espeak-ng-data on your system";
+    let installHint = "Install libespeak-ng and espeak-ng-data on your system";
+    if (process.platform === "darwin") {
+      installHint = "Install it with: brew install espeak-ng";
+    } else if (process.platform === "win32") {
+      installHint =
+        "Install eSpeak NG (e.g. winget install eSpeak-NG.eSpeak-NG) and restart Liltdesk";
+    } else if (process.platform === "linux") {
+      installHint =
+        "Install it with your package manager (e.g. sudo apt install libespeak-ng1 espeak-ng-data)";
+    }
     return `Kokoro via audio.cpp requires eSpeak-ng for phonemization. ${installHint}.`;
   }
   return `audio.cpp synthesis failed (${status}): ${errorText}`;

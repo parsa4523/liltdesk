@@ -1,0 +1,263 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (semver without leading v, e.g. 0.1.0; defaults to apps/desktop/package.json)"
+        required: false
+        type: string
+      draft:
+        description: "Create as a draft GitHub Release for review before publishing"
+        required: false
+        default: true
+        type: boolean
+      prerelease:
+        description: "Mark release as a pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      draft: ${{ steps.meta.outputs.draft }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version and tag
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("apps/desktop/package.json", "utf8"));
+            let version = "";
+            if (process.env.GITHUB_REF_TYPE === "tag") {
+              version = (process.env.GITHUB_REF_NAME || "").replace(/^v/, "");
+            } else if (process.env.INPUT_VERSION && process.env.INPUT_VERSION.trim()) {
+              version = process.env.INPUT_VERSION.trim().replace(/^v/, "");
+            } else {
+              version = pkg.version;
+            }
+            if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
+              throw new Error(`Invalid release semver version: "${version}"`);
+            }
+            const tag = `v${version}`;
+            const draft = process.env.GITHUB_EVENT_NAME === "workflow_dispatch"
+              ? String(process.env.INPUT_DRAFT !== "false")
+              : "true";
+            const prerelease = process.env.GITHUB_EVENT_NAME === "workflow_dispatch"
+              ? String(process.env.INPUT_PRERELEASE === "true")
+              : String(version.includes("-"));
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `version=${version}\ntag=${tag}\ndraft=${draft}\nprerelease=${prerelease}\n`
+            );
+          '
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS (Apple Silicon)
+            os: macos-15
+            platform: darwin
+            arch: arm64
+            os_label: macos
+          - label: Windows (x64)
+            os: windows-latest
+            platform: win32
+            arch: x64
+            os_label: windows
+          - label: Linux (x64)
+            os: ubuntu-latest
+            platform: linux
+            arch: x64
+            os_label: linux
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install Linux packaging tools
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg fakeroot rpm
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Sync desktop package version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const file = "apps/desktop/package.json";
+            const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+            pkg.version = process.env.RELEASE_VERSION;
+            fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");
+          '
+
+      - name: Configure optional macOS code signing
+        if: matrix.platform == 'darwin'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "${APPLE_CERTIFICATE_BASE64:-}" ]; then
+            echo "APPLE_CERTIFICATE_BASE64 not set; building unsigned macOS release."
+            exit 0
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/liltdesk-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+          CERT_PATH="$RUNNER_TEMP/apple-cert.p12"
+
+          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychain -d user | tr -d '"')
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          echo "SIGNING_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "SIGNING_CERT_PATH=$CERT_PATH" >> "$GITHUB_ENV"
+
+      - name: Configure optional Windows code signing
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:WINDOWS_CERTIFICATE_BASE64)) {
+            Write-Host "WINDOWS_CERTIFICATE_BASE64 not set; building unsigned Windows release."
+            exit 0
+          }
+          $certPath = Join-Path $env:RUNNER_TEMP "windows-cert.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+          "WINDOWS_CERTIFICATE_FILE=$certPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build & package installers
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          APPLE_IDENTITY: ${{ secrets.APPLE_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: bunx electron-forge make --platform=${{ matrix.platform }} --arch=${{ matrix.arch }}
+
+      - name: Clean up temporary macOS signing files
+        if: always() && matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          if [ -n "${SIGNING_KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$SIGNING_KEYCHAIN_PATH" || true
+          fi
+          if [ -n "${SIGNING_CERT_PATH:-}" ]; then
+            rm -f "$SIGNING_CERT_PATH"
+          fi
+
+      - name: Clean up temporary Windows signing files
+        if: always() && matrix.platform == 'win32'
+        shell: pwsh
+        run: |
+          if (-not [string]::IsNullOrEmpty($env:WINDOWS_CERTIFICATE_FILE) -and (Test-Path $env:WINDOWS_CERTIFICATE_FILE)) {
+            Remove-Item -Force $env:WINDOWS_CERTIFICATE_FILE
+          }
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          node .github/scripts/collect-release-assets.mjs \
+            "${{ needs.prepare.outputs.version }}" \
+            "${{ matrix.os_label }}" \
+            "${{ matrix.arch }}" \
+            "apps/desktop/out/make" \
+            "release-assets"
+
+      - name: Upload platform artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os_label }}-${{ matrix.arch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_DRAFT: ${{ needs.prepare.outputs.draft }}
+          RELEASE_PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            FLAGS=(--title "Liltdesk $RELEASE_TAG" --generate-notes)
+            if [ "$RELEASE_DRAFT" = "true" ]; then
+              FLAGS+=(--draft)
+            fi
+            if [ "$RELEASE_PRERELEASE" = "true" ]; then
+              FLAGS+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" release-assets/* "${FLAGS[@]}"
+          fi

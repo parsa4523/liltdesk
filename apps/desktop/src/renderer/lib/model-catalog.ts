@@ -619,14 +619,28 @@ export const buildEmbeddingRoleOptions = (params: {
   return sortByAvailability(options);
 };
 
+const MAC_PLATFORM_RE = /Mac|iPhone|iPad/u;
+
+const resolveIsMacPlatform = (platform?: string): boolean => {
+  if (platform) {
+    return platform === "darwin";
+  }
+  if (typeof navigator !== "undefined") {
+    return MAC_PLATFORM_RE.test(navigator.platform || navigator.userAgent);
+  }
+  return typeof process === "undefined" || process.platform === "darwin";
+};
+
 export const buildTtsRoleOptions = (params: {
   localModels: readonly LocalModelInfo[];
+  platform?: string;
   secretStatuses: SecretKeyStatus;
   settings: AppSettings;
   voices: readonly VoiceProfile[];
 }): RoleModelOption[] => {
   const { localModels, secretStatuses, settings, voices } = params;
   const activeProvider = settings.tts.providerId;
+  const isMac = resolveIsMacPlatform(params.platform);
   const activeAudioCppModel: AudioCppTtsModelId =
     settings.tts.audioCppTtsModelId ?? "kokoro-82m";
 
@@ -706,18 +720,22 @@ export const buildTtsRoleOptions = (params: {
     providerGroup: string;
     providerId: Exclude<TtsProviderId, "audio-cpp">;
   }[] = [
-    {
-      availability: "ready",
-      availabilityLabel: "Built-in",
-      capabilities: ["local"],
-      description: "Zero-setup macOS AVSpeechSynthesizer voices",
-      fallbackVoice: "com.apple.voice.compact.en-US.Samantha",
-      meta: "macOS OS",
-      modelId: "avspeech",
-      name: "macOS Native Speech",
-      providerGroup: "System",
-      providerId: "macos-native",
-    },
+    ...(isMac
+      ? [
+          {
+            availability: "ready" as const,
+            availabilityLabel: "Built-in",
+            capabilities: ["local"] as ModelCapabilityTag[],
+            description: "Zero-setup macOS AVSpeechSynthesizer voices",
+            fallbackVoice: "com.apple.voice.compact.en-US.Samantha",
+            meta: "macOS OS",
+            modelId: "avspeech",
+            name: "macOS Native Speech",
+            providerGroup: "System",
+            providerId: "macos-native" as const,
+          },
+        ]
+      : []),
     {
       availability: "ready",
       availabilityLabel: "Online",

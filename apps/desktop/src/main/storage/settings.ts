@@ -3,7 +3,10 @@ import fs from "node:fs";
 
 import log from "electron-log";
 
-import { DEFAULT_APP_SETTINGS } from "../../shared/types/settings";
+import {
+  createDefaultAppSettings,
+  getDefaultTtsSelection,
+} from "../../shared/types/settings";
 import type { AppSettings } from "../../shared/types/settings";
 import { ensureDir } from "./paths";
 import type { AppPaths } from "./paths";
@@ -51,14 +54,34 @@ const writeFileAtomic = (filePath: string, content: string): void => {
 
 export class SettingsStore {
   private readonly paths: AppPaths;
+  private readonly platform: NodeJS.Platform;
   private cache: AppSettings | null = null;
 
-  constructor(paths: AppPaths) {
+  constructor(paths: AppPaths, platform: NodeJS.Platform = process.platform) {
     this.paths = paths;
+    this.platform = platform;
+  }
+
+  private normalizeForPlatform(settings: AppSettings): AppSettings {
+    if (
+      this.platform !== "darwin" &&
+      settings.tts.providerId === "macos-native"
+    ) {
+      const fallback = getDefaultTtsSelection(this.platform);
+      return {
+        ...settings,
+        tts: {
+          ...settings.tts,
+          providerId: fallback.providerId,
+          voiceId: fallback.voiceId,
+        },
+      };
+    }
+    return settings;
   }
 
   load(): AppSettings {
-    const defaults = structuredClone(DEFAULT_APP_SETTINGS);
+    const defaults = createDefaultAppSettings(this.platform);
     if (!fs.existsSync(this.paths.settingsFile)) {
       this.cache = defaults;
       return structuredClone(defaults);
@@ -68,10 +91,12 @@ export class SettingsStore {
       const raw = fs.readFileSync(this.paths.settingsFile, "utf-8");
       const parsed: unknown = JSON.parse(raw);
       if (isPlainObject(parsed)) {
-        const merged = deepMergeObjects(
-          defaults as unknown as Record<string, unknown>,
-          parsed
-        ) as unknown as AppSettings;
+        const merged = this.normalizeForPlatform(
+          deepMergeObjects(
+            defaults as unknown as Record<string, unknown>,
+            parsed
+          ) as unknown as AppSettings
+        );
         this.cache = merged;
         return structuredClone(merged);
       }
@@ -97,10 +122,12 @@ export class SettingsStore {
     partial: DeepPartial<AppSettings> | Partial<AppSettings>
   ): AppSettings {
     const current = this.get();
-    const merged = deepMergeObjects(
-      current as unknown as Record<string, unknown>,
-      partial as unknown as Record<string, unknown>
-    ) as unknown as AppSettings;
+    const merged = this.normalizeForPlatform(
+      deepMergeObjects(
+        current as unknown as Record<string, unknown>,
+        partial as unknown as Record<string, unknown>
+      ) as unknown as AppSettings
+    );
 
     ensureDir(this.paths.configDir);
     writeFileAtomic(this.paths.settingsFile, JSON.stringify(merged, null, 2));
@@ -109,7 +136,7 @@ export class SettingsStore {
   }
 
   reset(): AppSettings {
-    const defaults = structuredClone(DEFAULT_APP_SETTINGS);
+    const defaults = createDefaultAppSettings(this.platform);
     ensureDir(this.paths.configDir);
     writeFileAtomic(this.paths.settingsFile, JSON.stringify(defaults, null, 2));
     this.cache = defaults;
